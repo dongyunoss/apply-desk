@@ -1,0 +1,12 @@
+{
+  "url": "https://careers.example.com/jobs/1234",
+  "company": "예시컴퍼니",
+  "title": "2027 상반기 프론트엔드 개발 인턴",
+  "deadline": "2027-01-15",
+  "fields": [
+    { "label": "성명", "type": "short" },
+    { "label": "연락처", "type": "short" },
+    { "label": "지원동기", "type": "long", "maxLength": 500 }
+  ],
+  "collectedAt": "2026-12-07T04:00:00Z"
+}
