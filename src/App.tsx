@@ -1,4 +1,5 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
+import ImportPage from './pages/ImportPage.tsx'
 import PostingsPage from './pages/PostingsPage.tsx'
 import ProfilePage from './pages/ProfilePage.tsx'
 
@@ -10,7 +11,7 @@ const tabs = [
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-dvh bg-stone-50 text-stone-900">
+      <div className="min-h-dvh bg-stone-50 break-keep text-stone-900">
         <header className="border-b border-stone-200 bg-white">
           <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
             <span className="font-semibold tracking-tight">apply-desk</span>
@@ -37,6 +38,7 @@ export default function App() {
         <main className="mx-auto max-w-3xl px-4 py-8">
           <Routes>
             <Route path="/" element={<PostingsPage />} />
+            <Route path="/import" element={<ImportPage />} />
             <Route path="/profile" element={<ProfilePage />} />
           </Routes>
         </main>

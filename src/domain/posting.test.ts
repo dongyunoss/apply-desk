@@ -7,9 +7,9 @@ describe('postingSchema', () => {
     expect(postingSchema.safeParse(example).success).toBe(true)
   })
 
-  it('마감일이 없는 상시 채용 공고를 받는다', () => {
-    const result = postingSchema.safeParse({ ...example, deadline: null })
-    expect(result.success).toBe(true)
+  it('마감일과 양식 항목이 빠지면 null과 빈 배열로 채운다', () => {
+    const { deadline: _deadline, fields: _fields, ...rest } = example
+    expect(postingSchema.parse(rest)).toEqual({ ...rest, deadline: null, fields: [] })
   })
 
   it('날짜 형식이 아닌 마감일은 거부한다', () => {
@@ -20,5 +20,10 @@ describe('postingSchema', () => {
   it('주소가 없는 공고는 거부한다', () => {
     const { url: _url, ...withoutUrl } = example
     expect(postingSchema.safeParse(withoutUrl).success).toBe(false)
+  })
+
+  it('http(s)가 아닌 주소는 거부한다', () => {
+    const result = postingSchema.safeParse({ ...example, url: 'javascript:alert(1)' })
+    expect(result.success).toBe(false)
   })
 })
