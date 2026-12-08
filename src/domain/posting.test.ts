@@ -26,4 +26,25 @@ describe('postingSchema', () => {
     const result = postingSchema.safeParse({ ...example, url: 'javascript:alert(1)' })
     expect(result.success).toBe(false)
   })
+
+  it('회사 이름, 공고 제목, 양식 항목 이름은 앞뒤 공백을 뗀 값으로 받는다', () => {
+    const posting = postingSchema.parse({
+      ...example,
+      company: '  예시컴퍼니  ',
+      title: ' 프론트엔드 인턴 ',
+      fields: [{ label: ' 지원 동기 ', type: 'long' }],
+    })
+    expect(posting.company).toBe('예시컴퍼니')
+    expect(posting.title).toBe('프론트엔드 인턴')
+    // 가운데 공백은 그대로 둔다.
+    expect(posting.fields[0].label).toBe('지원 동기')
+  })
+
+  it.each([
+    ['회사 이름', { company: '   ' }],
+    ['공고 제목', { title: '\t\n' }],
+    ['양식 항목 이름', { fields: [{ label: '  ', type: 'short' }] }],
+  ])('공백뿐인 %s은 거부한다', (_name, patch) => {
+    expect(postingSchema.safeParse({ ...example, ...patch }).success).toBe(false)
+  })
 })

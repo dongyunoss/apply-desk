@@ -1,8 +1,5 @@
-import { z } from 'zod'
 import { postingSchema, type Posting } from './posting.ts'
-
-// 검증 오류 문장을 사용자에게 그대로 보여 주므로 한국어로 받는다.
-z.config(z.locales.ko())
+import { explainProblem } from './postingProblems.ts'
 
 export interface ImportResult {
   postings: Posting[]
@@ -33,8 +30,10 @@ export function parsePostingsText(text: string): ImportResult {
       byUrl.set(result.data.url, result.data)
       return
     }
-    for (const issue of result.error.issues) {
-      errors.push(`${index + 1}번째 공고${nameOf(item)}: ${formatPath(issue.path)} ${issue.message}`)
+    // 한 값에 문제가 여러 개 잡혀도 같은 문장은 한 번만 보여 준다.
+    const problems = new Set(result.error.issues.map((issue) => explainProblem(item, issue.path)))
+    for (const problem of problems) {
+      errors.push(`${index + 1}번째 공고${nameOf(item)}: ${problem}`)
     }
   })
 
@@ -69,11 +68,5 @@ function between(text: string, open: string, close: string): string | undefined 
 /** 오류 문장에서 어느 공고인지 알아볼 수 있게 회사 이름을 붙인다. */
 function nameOf(item: unknown): string {
   const company = (item as { company?: unknown } | null)?.company
-  return typeof company === 'string' && company ? ` (${company})` : ''
-}
-
-function formatPath(path: PropertyKey[]): string {
-  return path
-    .map((key, i) => (typeof key === 'number' ? `[${key + 1}]` : `${i > 0 ? '.' : ''}${String(key)}`))
-    .join('')
+  return typeof company === 'string' && company.trim() ? ` (${company.trim()})` : ''
 }
