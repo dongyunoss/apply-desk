@@ -33,12 +33,12 @@ AI 브라우저가 없어도 예시 공고로 전체 흐름을 써 볼 수 있�
 | 문서 | 파일 |
 |---|---|
 | 프로젝트 헌장 | [docs/01_charter.md](docs/01_charter.md) |
-| 사용자 | [docs/02_user.md](docs/02_user.md) |
-| 요구사항 | [docs/03_requirements.md](docs/03_requirements.md) |
-| MVP 요구사항 | [docs/04_requirements_mvp.md](docs/04_requirements_mvp.md) |
-| 계획 | [docs/05_plan.md](docs/05_plan.md) |
+| 사용자 이해 | [docs/02_user.md](docs/02_user.md) |
+| 요구사항 후보 | [docs/03_requirements.md](docs/03_requirements.md) |
+| MVP 범위 | [docs/04_requirements_mvp.md](docs/04_requirements_mvp.md) |
+| 실행 계획 | [docs/05_plan.md](docs/05_plan.md) |
 | 설계 | [docs/06_design.md](docs/06_design.md) |
-| 점검 | [docs/07_check.md](docs/07_check.md) |
+| 검증 결과 | [docs/07_check.md](docs/07_check.md) |
 
 ## 데이터와 개인정보
 
