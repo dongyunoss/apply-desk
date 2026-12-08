@@ -1,0 +1,94 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  db,
+  deletePosting,
+  loadOverrides,
+  loadProfile,
+  saveProfile,
+  savePostings,
+  setOverride,
+} from './db.ts'
+import type { Posting } from './domain/posting.ts'
+import { DEFAULT_ITEMS } from './domain/profile.ts'
+
+const posting = (n: number, title = `공고 ${n}`): Posting => ({
+  url: `https://example.com/careers/${n}`,
+  company: '예시테크',
+  title,
+  deadline: null,
+  fields: [{ label: '지원동기', type: 'long', maxLength: 500 }],
+})
+
+beforeEach(async () => {
+  await Promise.all([db.postings.clear(), db.profile.clear(), db.answers.clear()])
+})
+
+describe('savePostings', () => {
+  it('새 공고와 갱신한 공고의 수를 돌려준다', async () => {
+    expect(await savePostings([posting(1), posting(2)])).toEqual({ added: 2, updated: 0 })
+    expect(await savePostings([posting(2, '바뀐 제목'), posting(3)])).toEqual({ added: 1, updated: 1 })
+    expect(await db.postings.count()).toBe(3)
+    expect((await db.postings.get(posting(2).url))?.title).toBe('바뀐 제목')
+  })
+
+  it('갱신해도 그 공고용으로 고친 답은 남는다', async () => {
+    await savePostings([posting(1)])
+    await setOverride(posting(1).url, '지원동기', '고친 답')
+    await savePostings([posting(1, '바뀐 제목')])
+    expect(await loadOverrides(posting(1).url)).toEqual({ 지원동기: '고친 답' })
+  })
+})
+
+describe('deletePosting', () => {
+  it('공고를 지우면 그 공고의 답도 같이 지운다', async () => {
+    await savePostings([posting(1), posting(2)])
+    await setOverride(posting(1).url, '지원동기', '1번 답')
+    await setOverride(posting(2).url, '지원동기', '2번 답')
+
+    await deletePosting(posting(1).url)
+
+    expect(await db.postings.get(posting(1).url)).toBeUndefined()
+    expect(await loadOverrides(posting(1).url)).toEqual({})
+    expect(await loadOverrides(posting(2).url)).toEqual({ 지원동기: '2번 답' })
+  })
+})
+
+describe('내 정보', () => {
+  it('저장한 적이 없으면 빈 기본 항목을 돌려준다', async () => {
+    expect(await loadProfile()).toEqual(DEFAULT_ITEMS)
+  })
+
+  it('저장한 항목을 그대로 다시 읽는다', async () => {
+    const items = [
+      ...DEFAULT_ITEMS.map((item) => ({ ...item, value: `${item.label} 값` })),
+      { id: 'a', label: '지원동기', type: 'long' as const, value: '배우고 싶습니다.' },
+    ]
+    await saveProfile(items)
+    expect(await loadProfile()).toEqual(items)
+  })
+})
+
+describe('setOverride', () => {
+  const url = posting(1).url
+
+  it('공고별, 항목별로 고친 답을 저장한다', async () => {
+    await setOverride(url, '지원동기', '고친 답')
+    await setOverride(url, '성명', '김가상')
+    expect(await loadOverrides(url)).toEqual({ 지원동기: '고친 답', 성명: '김가상' })
+    expect(await loadOverrides(posting(2).url)).toEqual({})
+  })
+
+  it('undefined를 주면 그 항목의 고친 답만 없앤다', async () => {
+    await setOverride(url, '지원동기', '고친 답')
+    await setOverride(url, '성명', '김가상')
+    await setOverride(url, '지원동기', undefined)
+    expect(await loadOverrides(url)).toEqual({ 성명: '김가상' })
+  })
+
+  it('고친 답이 하나도 남지 않으면 레코드를 지운다', async () => {
+    await setOverride(url, '지원동기', '고친 답')
+    await setOverride(url, '지원동기', undefined)
+    expect(await db.answers.count()).toBe(0)
+  })
+})

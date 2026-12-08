@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type { Posting } from './domain/posting.ts'
+import { DEFAULT_ITEMS, type ProfileItem } from './domain/profile.ts'
 
 /** 브라우저에 저장된 공고. 수집기가 준 내용에 앱이 붙이는 정보를 더한다. */
 export interface SavedPosting extends Posting {
@@ -7,12 +8,34 @@ export interface SavedPosting extends Posting {
   savedAt: string
 }
 
+/** 내 정보. 한 사람만 쓰므로 레코드는 id가 'me'인 하나뿐이다. */
+interface ProfileRecord {
+  id: 'me'
+  items: ProfileItem[]
+}
+
+/** 공고 하나에서 이 공고용으로 고친 답. 양식 항목 이름이 키다. */
+interface AnswersRecord {
+  url: string
+  values: Record<string, string>
+}
+
+/**
+ * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 서버로 보내는 코드는 없다.
+ */
 export const db = new Dexie('apply-desk') as Dexie & {
   postings: EntityTable<SavedPosting, 'url'>
+  profile: EntityTable<ProfileRecord, 'id'>
+  answers: EntityTable<AnswersRecord, 'url'>
 }
 
 db.version(1).stores({
   postings: 'url',
+})
+db.version(2).stores({
+  postings: 'url',
+  profile: 'id',
+  answers: 'url',
 })
 
 /** 공고를 저장한다. 주소가 같은 공고가 이미 있으면 내용을 새것으로 바꾼다. */
@@ -28,6 +51,38 @@ export async function savePostings(postings: Posting[]): Promise<{ added: number
   })
 }
 
+/** 공고를 지운다. 그 공고용으로 고친 답도 같이 지운다. */
 export function deletePosting(url: string): Promise<void> {
-  return db.postings.delete(url)
+  return db.transaction('rw', db.postings, db.answers, async () => {
+    await db.postings.delete(url)
+    await db.answers.delete(url)
+  })
+}
+
+/** 저장된 내 정보를 읽는다. 저장한 적이 없으면 빈 기본 항목을 돌려준다. */
+export async function loadProfile(): Promise<ProfileItem[]> {
+  const record = await db.profile.get('me')
+  return record?.items ?? DEFAULT_ITEMS
+}
+
+export async function saveProfile(items: ProfileItem[]): Promise<void> {
+  await db.profile.put({ id: 'me', items })
+}
+
+/** 공고 하나에서 이 공고용으로 고친 답을 읽는다. */
+export async function loadOverrides(url: string): Promise<Record<string, string>> {
+  const record = await db.answers.get(url)
+  return record?.values ?? {}
+}
+
+/** 양식 항목 하나의 고친 답을 저장한다. value가 undefined면 고친 답을 없앤다. */
+export function setOverride(url: string, label: string, value: string | undefined): Promise<void> {
+  return db.transaction('rw', db.answers, async () => {
+    const values = { ...(await db.answers.get(url))?.values }
+    if (value === undefined) delete values[label]
+    else values[label] = value
+
+    if (Object.keys(values).length === 0) await db.answers.delete(url)
+    else await db.answers.put({ url, values })
+  })
 }
