@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
+import CopyButton from '../components/CopyButton.tsx'
+import { codeFieldClass, fieldClass } from '../components/fieldClass.ts'
 import Page from '../components/Page.tsx'
 import { savePostings } from '../db.ts'
 import { buildAgentPrompt } from '../domain/agentPrompt.ts'
+import { buildExamplePostings } from '../domain/examplePostings.ts'
 import { parsePostingsText } from '../domain/importPostings.ts'
 
 interface Outcome {
@@ -14,16 +17,14 @@ interface Outcome {
 
 export default function ImportPage() {
   const [conditions, setConditions] = useState('')
-  const [copied, setCopied] = useState(false)
   const [pasted, setPasted] = useState('')
   const [outcome, setOutcome] = useState<Outcome | null>(null)
 
   const prompt = buildAgentPrompt(conditions)
 
-  const copyPrompt = async () => {
-    await navigator.clipboard.writeText(prompt)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  const fillExamples = () => {
+    setPasted(JSON.stringify(buildExamplePostings(new Date()), null, 2))
+    setOutcome(null)
   }
 
   const importPasted = async () => {
@@ -53,14 +54,12 @@ export default function ImportPage() {
             value={conditions}
             onChange={(e) => setConditions(e.target.value)}
             placeholder="예: 프론트엔드 개발 인턴, 서울, 2027년 상반기"
-            className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+            className={`mt-1 ${fieldClass}`}
           />
           <pre className="mt-3 max-h-56 overflow-auto rounded-md border border-stone-200 bg-stone-100 p-3 text-xs whitespace-pre-wrap text-stone-700">
             {prompt}
           </pre>
-          <button type="button" onClick={copyPrompt} className={`mt-3 ${buttonClass.primary}`}>
-            {copied ? '복사했습니다' : '프롬프트 복사'}
-          </button>
+          <CopyButton text={prompt} label="프롬프트 복사" variant="primary" className="mt-3" />
         </Step>
 
         <Step number={2} title="받은 결과를 붙여넣습니다">
@@ -73,16 +72,25 @@ export default function ImportPage() {
             onChange={(e) => setPasted(e.target.value)}
             rows={8}
             placeholder="에이전트가 출력한 JSON을 그대로 붙여넣습니다."
-            className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 font-mono text-xs"
+            className={`mt-1 ${codeFieldClass}`}
           />
-          <button
-            type="button"
-            onClick={importPasted}
-            disabled={!pasted.trim()}
-            className={`mt-3 ${buttonClass.primary}`}
-          >
-            가져오기
-          </button>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={importPasted}
+              disabled={!pasted.trim()}
+              className={buttonClass.primary}
+            >
+              가져오기
+            </button>
+            <button type="button" onClick={fillExamples} className={buttonClass.secondary}>
+              예시 공고 넣기
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-stone-500">
+            AI 브라우저가 없으면 예시 공고 넣기로 가상의 공고 5개를 채운 뒤 가져오기를 눌러 써 볼 수
+            있습니다.
+          </p>
           {outcome && <OutcomeMessage outcome={outcome} />}
         </Step>
       </div>

@@ -1,5 +1,12 @@
 const DAY_MS = 86_400_000
 
+/** 기준일에서 days일 뒤(음수면 앞)의 날짜를 YYYY-MM-DD로 돌려준다. */
+export function dateAfter(today: Date, days: number): string {
+  const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 /** 오늘부터 마감일(YYYY-MM-DD)까지 남은 날 수. 오늘 마감이면 0, 지났으면 음수. */
 export function daysUntil(deadline: string, today: Date): number {
   const [year, month, day] = deadline.split('-').map(Number)

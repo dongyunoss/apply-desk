@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { daysUntil, sortByDeadline } from './deadline.ts'
+import { dateAfter, daysUntil, sortByDeadline } from './deadline.ts'
 
 const today = new Date(2026, 11, 7, 15, 30) // 2026-12-07 오후
+
+describe('dateAfter', () => {
+  it('며칠 뒤와 며칠 앞의 날짜를 만든다', () => {
+    expect(dateAfter(today, 0)).toBe('2026-12-07')
+    expect(dateAfter(today, 2)).toBe('2026-12-09')
+    expect(dateAfter(today, -1)).toBe('2026-12-06')
+  })
+
+  it('달과 해를 넘긴다', () => {
+    expect(dateAfter(today, 30)).toBe('2027-01-06')
+  })
+})
 
 describe('daysUntil', () => {
   it('오늘 마감이면 0', () => {
