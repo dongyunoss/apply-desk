@@ -56,8 +56,8 @@ export default function AutoSearch() {
     <section className="rounded-lg border border-stone-200 bg-white p-5">
       <h2 className="font-semibold">자동으로 찾기</h2>
       <p className="mt-1 mb-4 text-sm text-stone-600">
-        분야를 적으면 Claude가 웹에서 지금 지원할 수 있는 인턴 공고를 찾아 바로 저장합니다. 1~3분쯤
-        걸립니다.
+        분야를 적으면 Claude가 웹에서 지금 지원할 수 있는 인턴 공고를 찾아 바로 저장합니다. 몇 분
+        걸릴 수 있습니다.
       </p>
 
       <form onSubmit={search}>

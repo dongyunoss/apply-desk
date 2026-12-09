@@ -259,7 +259,6 @@ describe('searchPostings', () => {
     [429, 'rate_limit_error', 'rate limited', '짧은 시간에 요청이 너무 많았습니다'],
     [529, 'overloaded_error', 'Overloaded', 'Claude API가 지금 혼잡합니다'],
     [500, 'api_error', 'internal error', 'Claude API가 지금 혼잡합니다'],
-    [400, 'invalid_request_error', 'tools: unknown tool type', 'Claude API가 요청을 받아들이지 않았습니다 (오류 코드 400)'],
   ])('API가 %i %s로 답하면 평범한 문장으로 알린다', async (status, type, apiMessage, message) => {
     const { fetch } = fakeFetch(apiError(status, type, apiMessage))
 
@@ -268,6 +267,14 @@ describe('searchPostings', () => {
     expect(error).toBeInstanceOf(SearchError)
     expect((error as SearchError).message).toContain(message)
     expect((error as SearchError).message).not.toMatch(/[a-z_]{6,}/)
+  })
+
+  it('미리 알아 두지 못한 오류는 API가 알려 준 이유를 함께 보여 준다', async () => {
+    const { fetch } = fakeFetch(apiError(400, 'invalid_request_error', 'tools.0: unknown tool type'))
+
+    await expect(search(fetch)).rejects.toThrow(
+      'Claude API가 요청을 받아들이지 않았습니다 (오류 코드 400). API가 알려 준 이유: tools.0: unknown tool type',
+    )
   })
 
   it('답을 받는 도중에 난 오류도 평범한 문장으로 알린다', async () => {

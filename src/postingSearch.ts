@@ -181,5 +181,8 @@ function explain(error: unknown, sdk: typeof import('@anthropic-ai/sdk')): strin
   if (kind === 'overloaded_error' || kind === 'api_error' || kind === 'timeout_error' || (error.status ?? 0) >= 500) {
     return 'Claude API가 지금 혼잡합니다. 잠시 뒤에 다시 시도해 주세요.'
   }
-  return `Claude API가 요청을 받아들이지 않았습니다${error.status ? ` (오류 코드 ${error.status})` : ''}. 잠시 뒤에 다시 시도해 주세요.`
+  // 미리 알아 둔 경우가 아니면 API가 알려 준 이유를 그대로 붙여, 무엇을 고쳐야 할지 찾을 수 있게 한다.
+  const code = error.status ? ` (오류 코드 ${error.status})` : ''
+  const reason = error.apiMessage ? ` API가 알려 준 이유: ${error.apiMessage}` : ''
+  return `Claude API가 요청을 받아들이지 않았습니다${code}.${reason}`
 }
