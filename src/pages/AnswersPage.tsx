@@ -70,7 +70,8 @@ export default function AnswersPage() {
           <ImportOutcome outcome={arrival.outcome} />
         </div>
       )}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+      {/* 좁은 화면의 한 칸짜리 배치도 칸 너비를 화면에 맞춘다. 그러지 않으면 긴 공고 제목이 칸을 화면 밖으로 밀어낸다. */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div className="lg:col-start-1">
           <PostingPicker
             postings={postings}

@@ -15,6 +15,11 @@ export function daysUntil(deadline: string, today: Date): number {
   return Math.round((end - start) / DAY_MS)
 }
 
+/** 마감일이 지나 더는 지원할 수 없는 공고인지. 오늘 마감인 공고와 마감일 없는 공고는 아직 지원할 수 있다. */
+export function isClosed(deadline: string | null, today: Date): boolean {
+  return deadline !== null && daysUntil(deadline, today) < 0
+}
+
 /**
  * 지원할 수 있는 공고를 마감이 가까운 순으로 앞에 두고,
  * 그 뒤에 마감일 없는 공고, 맨 뒤에 이미 마감된 공고(최근 마감 순)를 둔다.
@@ -25,7 +30,7 @@ export function sortByDeadline<T extends { deadline: string | null }>(
 ): T[] {
   const rank = (deadline: string | null) => {
     if (deadline === null) return 1
-    return daysUntil(deadline, today) >= 0 ? 0 : 2
+    return isClosed(deadline, today) ? 2 : 0
   }
   return [...postings].sort((a, b) => {
     const byRank = rank(a.deadline) - rank(b.deadline)

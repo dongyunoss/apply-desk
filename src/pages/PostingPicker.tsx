@@ -1,4 +1,5 @@
 import { Link } from 'react-router'
+import ApplyLink from '../components/ApplyLink.tsx'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import { EmptyState } from '../components/Page.tsx'
 import type { SavedPosting } from '../db.ts'
@@ -15,7 +16,7 @@ interface PostingPickerProps {
   onSelect: (url: string) => void
 }
 
-/** 지원서를 채울 공고를 고르는 목록. 마감이 가까운 순으로 보여 준다. */
+/** 지원서를 채울 공고를 고르는 목록. 마감이 가까운 순으로 보여 주고, 공고마다 지원하러 가는 버튼을 둔다. */
 export default function PostingPicker({ postings, selectedUrl, foundUrls, today, onSelect }: PostingPickerProps) {
   if (postings.length === 0) {
     return (
@@ -36,32 +37,40 @@ export default function PostingPicker({ postings, selectedUrl, foundUrls, today,
           const selected = posting.url === selectedUrl
           const source = sourceName(posting.url)
           return (
-            <li key={posting.url}>
+            <li
+              key={posting.url}
+              className={`flex items-center gap-2 rounded-md border px-2 py-2 ${
+                selected ? 'border-stone-900 bg-stone-100' : 'border-transparent hover:bg-stone-50'
+              }`}
+            >
               <button
                 type="button"
                 aria-pressed={selected}
                 onClick={() => onSelect(posting.url)}
-                className={`flex w-full items-center gap-3 rounded-md border px-2 py-2 text-left ${
-                  selected ? 'border-stone-900 bg-stone-100' : 'border-transparent hover:bg-stone-50'
-                }`}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
               >
                 <DeadlineBadge
                   daysLeft={posting.deadline === null ? null : daysUntil(posting.deadline, today)}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{posting.title}</span>
+                  {/* 좁은 화면에서는 방금 찾음 표시가 제목 아래 줄로 내려가 제목이 덜 잘린다. */}
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="min-w-0 truncate text-sm font-medium">{posting.title}</span>
+                    {foundUrls.includes(posting.url) && (
+                      <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
+                        방금 찾음
+                      </span>
+                    )}
+                  </span>
                   <span className="block truncate text-xs text-stone-500">
                     {posting.company}
                     {posting.fields.length > 0 && ` · 양식 ${posting.fields.length}항목`}
                     {source && ` · ${source}`}
                   </span>
                 </span>
-                {foundUrls.includes(posting.url) && (
-                  <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                    방금 찾음
-                  </span>
-                )}
               </button>
+              {/* 지원하러 나가 있는 동안 이 화면에는 그 공고의 양식과 인적사항이 보이도록 같이 고른다. */}
+              <ApplyLink posting={posting} today={today} onClick={() => onSelect(posting.url)} />
             </li>
           )
         })}

@@ -1,12 +1,12 @@
 import { Link } from 'react-router'
-import { buttonClass } from '../components/buttonClass.ts'
+import ApplyLink from '../components/ApplyLink.tsx'
 import CopyButton from '../components/CopyButton.tsx'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import { fieldClass, invalidFieldClass } from '../components/fieldClass.ts'
 import { EmptyState } from '../components/Page.tsx'
 import type { SavedPosting } from '../db.ts'
 import { countChars, resolveAnswer, type ResolvedAnswer } from '../domain/answers.ts'
-import { daysUntil } from '../domain/deadline.ts'
+import { daysUntil, isClosed } from '../domain/deadline.ts'
 import type { FormField } from '../domain/posting.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 
@@ -36,10 +36,14 @@ export default function AnswerSheet({ posting, profile, overrides, autofilled, t
             <span>{posting.deadline === null ? '마감일 없음' : `${posting.deadline} 마감`}</span>
           </div>
         </div>
-        <a href={posting.url} target="_blank" rel="noreferrer" className={buttonClass.secondary}>
-          공고 열기
-        </a>
+        <ApplyLink posting={posting} today={today} />
       </div>
+      {!isClosed(posting.deadline, today) && (
+        <p className="mt-2 text-xs text-stone-500">
+          지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 새 탭으로 열립니다. 지원서 작성과 제출은
+          그 사이트에서 직접 합니다.
+        </p>
+      )}
 
       {posting.fields.length === 0 ? (
         <div className="mt-4">

@@ -82,7 +82,7 @@ function SiteAutofill({ profile }: { profile: ProfileItem[] }) {
       </p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-stone-600">
         <li>아래 자동입력 버튼을 브라우저의 즐겨찾기 막대로 끌어다 놓습니다.</li>
-        <li>공고 열기로 채용 사이트의 지원서 화면을 엽니다.</li>
+        <li>지원하기로 채용 사이트에 들어가 지원서 화면을 엽니다.</li>
         <li>즐겨찾기 막대의 자동입력을 누르면 이름이 같은 빈 칸에 내 정보가 채워집니다.</li>
       </ol>
       <a

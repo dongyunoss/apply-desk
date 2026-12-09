@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateAfter, daysUntil, sortByDeadline } from './deadline.ts'
+import { dateAfter, daysUntil, isClosed, sortByDeadline } from './deadline.ts'
 
 const today = new Date(2026, 11, 7, 15, 30) // 2026-12-07 오후
 
@@ -27,6 +27,18 @@ describe('daysUntil', () => {
 
   it('지난 마감일은 음수', () => {
     expect(daysUntil('2026-12-06', today)).toBe(-1)
+  })
+})
+
+describe('isClosed', () => {
+  it('마감일이 지난 공고만 마감된 것으로 본다', () => {
+    expect(isClosed('2026-12-06', today)).toBe(true)
+    expect(isClosed('2026-12-07', today)).toBe(false)
+    expect(isClosed('2026-12-08', today)).toBe(false)
+  })
+
+  it('마감일 없는 공고는 마감되지 않은 것으로 본다', () => {
+    expect(isClosed(null, today)).toBe(false)
   })
 })
 

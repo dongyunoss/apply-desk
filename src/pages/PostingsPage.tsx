@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import ApplyLink from '../components/ApplyLink.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { db, deletePosting, type SavedPosting } from '../db.ts'
-import { daysUntil, sortByDeadline } from '../domain/deadline.ts'
+import { daysUntil, isClosed, sortByDeadline } from '../domain/deadline.ts'
 import { sourceName } from '../domain/sources.ts'
 import { answersPath } from '../paths.ts'
 
@@ -40,7 +41,7 @@ export default function PostingsPage() {
 
 function PostingItem({ posting, today }: { posting: SavedPosting; today: Date }) {
   const daysLeft = posting.deadline === null ? null : daysUntil(posting.deadline, today)
-  const closed = daysLeft !== null && daysLeft < 0
+  const closed = isClosed(posting.deadline, today)
   const source = sourceName(posting.url)
 
   const remove = () => {
@@ -64,12 +65,10 @@ function PostingItem({ posting, today }: { posting: SavedPosting; today: Date })
         </p>
       </div>
       <div className="flex w-full justify-end gap-2 sm:w-auto">
-        <Link to={answersPath(posting.url)} className={buttonClass.primary}>
+        <Link to={answersPath(posting.url)} className={buttonClass.secondary}>
           지원서 채우기
         </Link>
-        <a href={posting.url} target="_blank" rel="noreferrer" className={buttonClass.secondary}>
-          원문
-        </a>
+        <ApplyLink posting={posting} today={today} />
         <button type="button" onClick={remove} className={buttonClass.secondary}>
           삭제
         </button>
