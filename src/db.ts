@@ -20,13 +20,21 @@ interface AnswersRecord {
   values: Record<string, string>
 }
 
+/** 앱 설정. 지금은 자동으로 찾기에 쓰는 Claude API 키 하나뿐이다. */
+interface SettingRecord {
+  name: 'apiKey'
+  value: string
+}
+
 /**
- * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 서버로 보내는 코드는 없다.
+ * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 이 파일에는 밖으로 보내는 코드가 없다.
+ * API 키는 자동으로 찾기(postingSearch.ts)가 Claude API를 부를 때만 쓴다.
  */
 export const db = new Dexie('apply-desk') as Dexie & {
   postings: EntityTable<SavedPosting, 'url'>
   profile: EntityTable<ProfileRecord, 'id'>
   answers: EntityTable<AnswersRecord, 'url'>
+  settings: EntityTable<SettingRecord, 'name'>
 }
 
 db.version(1).stores({
@@ -36,6 +44,12 @@ db.version(2).stores({
   postings: 'url',
   profile: 'id',
   answers: 'url',
+})
+db.version(3).stores({
+  postings: 'url',
+  profile: 'id',
+  answers: 'url',
+  settings: 'name',
 })
 
 /** 공고를 저장한다. 주소가 같은 공고가 이미 있으면 내용을 새것으로 바꾼다. */
@@ -85,4 +99,17 @@ export function setOverride(url: string, label: string, value: string | undefine
     if (Object.keys(values).length === 0) await db.answers.delete(url)
     else await db.answers.put({ url, values })
   })
+}
+
+/** 저장해 둔 Claude API 키를 읽는다. 없으면 undefined. */
+export async function loadApiKey(): Promise<string | undefined> {
+  return (await db.settings.get('apiKey'))?.value
+}
+
+export async function saveApiKey(key: string): Promise<void> {
+  await db.settings.put({ name: 'apiKey', value: key.trim() })
+}
+
+export async function deleteApiKey(): Promise<void> {
+  await db.settings.delete('apiKey')
 }

@@ -2,9 +2,12 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   db,
+  deleteApiKey,
   deletePosting,
+  loadApiKey,
   loadOverrides,
   loadProfile,
+  saveApiKey,
   saveProfile,
   savePostings,
   setOverride,
@@ -21,7 +24,7 @@ const posting = (n: number, title = `공고 ${n}`): Posting => ({
 })
 
 beforeEach(async () => {
-  await Promise.all([db.postings.clear(), db.profile.clear(), db.answers.clear()])
+  await Promise.all([db.postings.clear(), db.profile.clear(), db.answers.clear(), db.settings.clear()])
 })
 
 describe('savePostings', () => {
@@ -90,5 +93,25 @@ describe('setOverride', () => {
     await setOverride(url, '지원동기', '고친 답')
     await setOverride(url, '지원동기', undefined)
     expect(await db.answers.count()).toBe(0)
+  })
+})
+
+describe('Claude API 키', () => {
+  it('저장한 적이 없으면 없다고 알려 준다', async () => {
+    expect(await loadApiKey()).toBeUndefined()
+  })
+
+  it('앞뒤 공백을 떼고 저장하고, 다시 읽을 수 있다', async () => {
+    await saveApiKey('  test-key-1234\n')
+
+    expect(await loadApiKey()).toBe('test-key-1234')
+  })
+
+  it('지우면 남지 않는다', async () => {
+    await saveApiKey('test-key-1234')
+    await deleteApiKey()
+
+    expect(await loadApiKey()).toBeUndefined()
+    expect(await db.settings.count()).toBe(0)
   })
 })

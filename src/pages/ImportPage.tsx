@@ -3,17 +3,13 @@ import { Link } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
 import CopyButton from '../components/CopyButton.tsx'
 import { codeFieldClass, fieldClass } from '../components/fieldClass.ts'
+import ImportOutcome, { type Outcome } from '../components/ImportOutcome.tsx'
 import Page from '../components/Page.tsx'
 import { savePostings } from '../db.ts'
 import { buildAgentPrompt } from '../domain/agentPrompt.ts'
 import { buildExamplePostings } from '../domain/examplePostings.ts'
 import { parsePostingsText } from '../domain/importPostings.ts'
-
-interface Outcome {
-  added: number
-  updated: number
-  errors: string[]
-}
+import AutoSearch from './AutoSearch.tsx'
 
 export default function ImportPage() {
   const [conditions, setConditions] = useState('')
@@ -37,7 +33,7 @@ export default function ImportPage() {
   return (
     <Page
       title="공고 가져오기"
-      description="AI 브라우저가 찾은 공고를 붙여넣어 저장합니다."
+      description="분야를 적어 자동으로 찾거나, AI 브라우저가 찾은 공고를 붙여넣어 저장합니다."
       action={
         <Link to="/" className={buttonClass.secondary}>
           목록으로
@@ -45,6 +41,12 @@ export default function ImportPage() {
       }
     >
       <div className="space-y-8">
+        <AutoSearch />
+
+        <p className="text-sm text-stone-600">
+          API 키가 없으면 아래 순서대로 AI 브라우저에 찾기를 시키고 결과를 붙여넣습니다.
+        </p>
+
         <Step number={1} title="AI 브라우저에 공고 찾기를 시킵니다">
           <label htmlFor="conditions" className="block text-sm font-medium">
             찾을 조건
@@ -91,7 +93,7 @@ export default function ImportPage() {
             AI 브라우저가 없으면 예시 공고 넣기로 가상의 공고 5개를 채운 뒤 가져오기를 눌러 써 볼 수
             있습니다.
           </p>
-          {outcome && <OutcomeMessage outcome={outcome} />}
+          {outcome && <ImportOutcome outcome={outcome} />}
         </Step>
       </div>
     </Page>
@@ -106,38 +108,5 @@ function Step({ number, title, children }: { number: number; title: string; chil
       </h2>
       {children}
     </section>
-  )
-}
-
-function OutcomeMessage({ outcome }: { outcome: Outcome }) {
-  const { added, updated, errors } = outcome
-  const saved = added + updated
-
-  return (
-    <div role="status" className="mt-4 space-y-2 text-sm">
-      {saved > 0 && (
-        <p className="rounded-md bg-green-50 px-3 py-2 text-green-800">
-          공고 {added}개를 새로 저장하고 {updated}개를 갱신했습니다.{' '}
-          <Link to="/" className="font-medium underline">
-            목록 보기
-          </Link>
-        </p>
-      )}
-      {errors.length > 0 && (
-        <div className="rounded-md bg-red-50 px-3 py-2 text-red-800">
-          <p className="font-medium">
-            {saved > 0 ? '일부 공고는 저장하지 못했습니다.' : '저장한 공고가 없습니다.'}
-          </p>
-          <ul className="mt-1 list-disc pl-5">
-            {errors.map((error) => (
-              <li key={error}>{error}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {saved === 0 && errors.length === 0 && (
-        <p className="rounded-md bg-stone-100 px-3 py-2 text-stone-700">결과에 공고가 없습니다.</p>
-      )}
-    </div>
   )
 }

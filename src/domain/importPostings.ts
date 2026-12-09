@@ -1,6 +1,9 @@
 import { postingSchema, type Posting } from './posting.ts'
 import { explainProblem } from './postingProblems.ts'
 
+/** 붙여넣은 글에 JSON이 아예 없을 때의 오류 문장 */
+export const NO_JSON_ERROR = 'JSON을 찾지 못했습니다. 에이전트가 준 결과를 그대로 붙여넣어 주세요.'
+
 export interface ImportResult {
   postings: Posting[]
   /** 사용자에게 그대로 보여 줄 오류 문장 */
@@ -17,7 +20,7 @@ export interface ImportResult {
 export function parsePostingsText(text: string): ImportResult {
   const data = extractJson(text)
   if (data === undefined) {
-    return { postings: [], errors: ['JSON을 찾지 못했습니다. 에이전트가 준 결과를 그대로 붙여넣어 주세요.'] }
+    return { postings: [], errors: [NO_JSON_ERROR] }
   }
 
   const items: unknown[] = Array.isArray(data) ? data : [data]
