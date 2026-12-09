@@ -104,7 +104,7 @@ function ProfileForm({ initial }: { initial: ProfileItem[] }) {
         <h2 className="font-semibold">추가 항목</h2>
         <p className="mt-1 mb-4 text-sm text-stone-600">
           지원동기, 자기소개처럼 공고 양식에 자주 나오는 항목을 더해 둡니다. 양식 항목과 이름이
-          같으면 답안에 채워집니다.
+          같으면 자동입력으로 채워집니다.
         </p>
         <ul className="space-y-4">
           {customs.map((item) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sameLabel } from './labels.ts'
+import { sameLabel, sameNames } from './labels.ts'
 
 describe('sameLabel', () => {
   it('같은 이름은 같은 항목이다', () => {
@@ -40,5 +40,16 @@ describe('sameLabel', () => {
   it('일부만 겹치는 이름은 다른 항목이다', () => {
     expect(sameLabel('지원동기', '지원동기 및 포부')).toBe(false)
     expect(sameLabel('학교', '학교 소재지')).toBe(false)
+  })
+})
+
+describe('sameNames', () => {
+  it('비슷한 말 묶음에 든 이름이면 묶음의 이름을 모두 돌려준다', () => {
+    expect(sameNames('휴대폰')).toEqual(['연락처', '휴대폰', '휴대전화', '전화번호'])
+    expect(sameNames(' E-Mail ')).toEqual(['이메일', 'e-mail', 'email', '메일'])
+  })
+
+  it('묶음에 없는 이름이면 공백을 떼고 소문자로 바꾼 그 이름만 돌려준다', () => {
+    expect(sameNames('GitHub 주소')).toEqual(['github주소'])
   })
 })

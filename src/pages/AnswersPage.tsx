@@ -1,91 +1,137 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
-import CopyButton from '../components/CopyButton.tsx'
-import DeadlineBadge from '../components/DeadlineBadge.tsx'
-import { fieldClass, invalidFieldClass } from '../components/fieldClass.ts'
+import ImportOutcome, { type Outcome } from '../components/ImportOutcome.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
-import { db, loadOverrides, loadProfile, setOverride, type SavedPosting } from '../db.ts'
-import { countChars, resolveAnswer, type ResolvedAnswer } from '../domain/answers.ts'
-import { daysUntil } from '../domain/deadline.ts'
-import type { FormField } from '../domain/posting.ts'
+import {
+  db,
+  loadAnswers,
+  loadProfile,
+  markAutofilled,
+  setOverride,
+  type PostingAnswers,
+  type SavedPosting,
+} from '../db.ts'
+import { describeAutofill } from '../domain/answers.ts'
 import type { ProfileItem } from '../domain/profile.ts'
+import AnswerSheet from './AnswerSheet.tsx'
+import PostingPicker from './PostingPicker.tsx'
+import ProfilePanel from './ProfilePanel.tsx'
 
-const backToList = (
-  <Link to="/" className={buttonClass.secondary}>
-    목록으로
-  </Link>
-)
+/** 자동으로 찾기가 끝나고 이 화면으로 넘어올 때 같이 넘기는 내용 */
+export interface SearchArrival {
+  outcome: Outcome
+  /** 방금 찾아 저장한 공고의 주소 */
+  found: string[]
+}
 
+/**
+ * 지원서 채우기 화면. 왼쪽에서 공고를 고르고, 오른쪽에 불러온 인적사항을 자동입력으로 양식에 채운다.
+ * 화면이 좁으면 공고 선택, 인적사항, 양식 순으로 위에서 아래로 놓인다.
+ */
 export default function AnswersPage() {
-  const [params] = useSearchParams()
-  const url = params.get('url') ?? ''
+  const [params, setParams] = useSearchParams()
+  const url = params.get('url')
+  const location = useLocation()
+  // 공고를 골라 주소가 바뀌어도 찾기 결과는 이 화면에 있는 동안 계속 보여 준다.
+  const [arrival] = useState(() => readArrival(location.state))
+  const [today] = useState(() => new Date())
 
-  // 읽는 중(undefined)과 없는 공고(posting이 undefined)를 구분하려고 객체로 감싼다.
+  // 고른 공고와 그 답안을 한 번에 읽는다. 주소를 같이 돌려받아, 공고를 바꾼 직후 앞 공고의 답안이 섞이지 않게 한다.
   const data = useLiveQuery(
     async () => ({
-      posting: await db.postings.get(url),
+      url,
+      postings: await db.postings.toArray(),
       profile: await loadProfile(),
-      overrides: await loadOverrides(url),
+      answers: url === null ? null : await loadAnswers(url),
     }),
     [url],
   )
 
   if (data === undefined) return null
 
-  const { posting, profile, overrides } = data
-
-  if (posting === undefined) {
-    return (
-      <Page title="답안" description="공고를 찾을 수 없습니다." action={backToList}>
-        <EmptyState>
-          <p>삭제한 공고이거나 주소가 잘못되었습니다.</p>
-          <Link to="/" className="mt-2 inline-block font-medium text-stone-900 underline">
-            공고 목록으로 돌아가기
-          </Link>
-        </EmptyState>
-      </Page>
-    )
-  }
+  const { postings, profile } = data
+  const loaded = data.url === url
+  const posting = loaded ? postings.find((candidate) => candidate.url === url) : undefined
 
   return (
-    <Page title="답안" description={`${posting.company} · ${posting.title}`} action={backToList}>
-      <PostingSummary posting={posting} />
-      {posting.fields.length === 0 ? (
-        <EmptyState>이 공고는 양식 항목 정보가 없습니다.</EmptyState>
-      ) : (
-        // 공고가 바뀌면 고치던 내용을 새로 읽도록 key를 준다.
-        <AnswerSheet key={posting.url} posting={posting} profile={profile} initialOverrides={overrides} />
+    <Page
+      title="지원서 채우기"
+      description="공고를 고르고 자동입력을 누르면 저장된 인적사항이 지원서 양식에 채워집니다."
+      action={
+        <Link to="/" className={buttonClass.secondary}>
+          목록으로
+        </Link>
+      }
+    >
+      {arrival && (
+        <div className="-mt-4 mb-6">
+          <ImportOutcome outcome={arrival.outcome} />
+        </div>
       )}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+        <div className="lg:col-start-1">
+          <PostingPicker
+            postings={postings}
+            selectedUrl={url}
+            foundUrls={arrival?.found ?? []}
+            today={today}
+            onSelect={(next) => setParams({ url: next })}
+          />
+        </div>
+        {posting && data.answers ? (
+          // 공고가 바뀌면 고치던 내용을 새로 읽도록 key를 준다.
+          <Filling key={posting.url} posting={posting} profile={profile} initial={data.answers} today={today} />
+        ) : (
+          <>
+            <ProfilePanel
+              profile={profile}
+              blocked="공고를 고르면 누를 수 있습니다."
+              notice={null}
+              onAutofill={() => {}}
+            />
+            <div className="lg:col-start-1">
+              {!loaded || postings.length === 0 ? null : url === null ? (
+                <EmptyState>위에서 공고를 고르면 지원서 양식이 여기에 나옵니다.</EmptyState>
+              ) : (
+                <EmptyState>
+                  <p>공고를 찾을 수 없습니다. 삭제한 공고이거나 주소가 잘못되었습니다.</p>
+                  <Link to="/" className="mt-2 inline-block font-medium text-stone-900 underline">
+                    공고 목록으로 돌아가기
+                  </Link>
+                </EmptyState>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </Page>
   )
 }
 
-function PostingSummary({ posting }: { posting: SavedPosting }) {
-  const [today] = useState(() => new Date())
-  const daysLeft = posting.deadline === null ? null : daysUntil(posting.deadline, today)
-
-  return (
-    <div className="mb-6 flex flex-wrap items-center gap-3 text-sm text-stone-600">
-      <DeadlineBadge daysLeft={daysLeft} />
-      <span>{posting.deadline === null ? '마감일 없음' : `${posting.deadline} 마감`}</span>
-      <a href={posting.url} target="_blank" rel="noreferrer" className="font-medium text-stone-900 underline">
-        원문 보기
-      </a>
-    </div>
-  )
+/** 주소 기록에 남은 내용이 찾기 결과가 맞을 때만 쓴다. */
+function readArrival(state: unknown): SearchArrival | null {
+  if (typeof state !== 'object' || state === null) return null
+  const { outcome, found } = state as Partial<SearchArrival>
+  if (typeof outcome?.added !== 'number' || typeof outcome.updated !== 'number') return null
+  if (!Array.isArray(outcome.errors) || !Array.isArray(found)) return null
+  return { outcome, found }
 }
 
-interface AnswerSheetProps {
+interface FillingProps {
   posting: SavedPosting
   profile: ProfileItem[]
-  initialOverrides: Record<string, string>
+  initial: PostingAnswers
+  today: Date
 }
 
-function AnswerSheet({ posting, profile, initialOverrides }: AnswerSheetProps) {
-  // 입력하는 동안 화면이 저장을 기다리지 않도록, 고친 내용은 화면에서 먼저 바꾸고 바로 저장한다.
-  const [overrides, setOverrides] = useState(initialOverrides)
+/** 고른 공고 하나의 인적사항 칸과 양식. 자동입력 여부와 고친 내용을 함께 쥐고 있다. */
+function Filling({ posting, profile, initial, today }: FillingProps) {
+  // 입력하는 동안 화면이 저장을 기다리지 않도록, 바뀐 내용은 화면에서 먼저 바꾸고 바로 저장한다.
+  const [overrides, setOverrides] = useState(initial.overrides)
+  const [autofilled, setAutofilled] = useState(initial.autofilled)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const change = (label: string, override: string | undefined) => {
     setOverrides((current) => {
@@ -97,103 +143,36 @@ function AnswerSheet({ posting, profile, initialOverrides }: AnswerSheetProps) {
     void setOverride(posting.url, label, override)
   }
 
+  const autofill = () => {
+    setAutofilled(true)
+    void markAutofilled(posting.url)
+    setNotice(
+      describeAutofill(
+        posting.fields.map((field) => field.label),
+        profile,
+        overrides,
+      ),
+    )
+  }
+
   return (
     <>
-      <p className="mb-4 text-sm text-stone-600">
-        내 정보에서 이름이 같은 항목의 내용을 채웠습니다. 여기서 고친 내용은 이 공고에만 저장되고
-        내 정보는 바뀌지 않습니다.
-      </p>
-      <ul className="space-y-4">
-        {posting.fields.map((field, index) => {
-          const profileValue = resolveAnswer(field.label, profile, {}).value
-          return (
-            <AnswerField
-              key={index}
-              id={`answer-${index}`}
-              field={field}
-              answer={resolveAnswer(field.label, profile, overrides)}
-              // 내 정보와 같은 내용이면 고친 것으로 치지 않는다.
-              onChange={(value) => change(field.label, value === profileValue ? undefined : value)}
-              onReset={() => change(field.label, undefined)}
-            />
-          )
-        })}
-      </ul>
+      <ProfilePanel
+        profile={profile}
+        blocked={posting.fields.length === 0 ? '이 공고는 양식 항목 정보가 없어 채울 칸이 없습니다.' : null}
+        notice={notice}
+        onAutofill={autofill}
+      />
+      <div className="lg:col-start-1">
+        <AnswerSheet
+          posting={posting}
+          profile={profile}
+          overrides={overrides}
+          autofilled={autofilled}
+          today={today}
+          onChange={change}
+        />
+      </div>
     </>
-  )
-}
-
-interface AnswerFieldProps {
-  id: string
-  field: FormField
-  answer: ResolvedAnswer
-  onChange: (value: string) => void
-  onReset: () => void
-}
-
-function AnswerField({ id, field, answer, onChange, onReset }: AnswerFieldProps) {
-  const { value, source, profileItem } = answer
-  const count = countChars(value)
-  const over = field.maxLength != null && count > field.maxLength
-
-  return (
-    <li className="rounded-lg border border-stone-200 bg-white p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <label htmlFor={id} className="font-medium">
-          {field.label}
-        </label>
-        <span className="text-xs text-stone-500">
-          {field.type === 'long' ? '서술형' : '한 줄'}
-          {field.maxLength != null && ` · 최대 ${field.maxLength}자`}
-        </span>
-      </div>
-
-      {field.type === 'long' ? (
-        <textarea
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          rows={6}
-          className={`mt-2 ${over ? invalidFieldClass : fieldClass}`}
-        />
-      ) : (
-        <input
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={`mt-2 ${over ? invalidFieldClass : fieldClass}`}
-        />
-      )}
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs">
-          {field.maxLength != null && (
-            <span className={over ? 'font-semibold text-red-700' : 'text-stone-500'}>
-              {count} / {field.maxLength}자{over && ` (${count - field.maxLength}자 초과)`}
-            </span>
-          )}
-          {source === 'override' && (
-            <span className="text-stone-500">
-              {field.maxLength != null && ' · '}이 공고용으로 고침{' '}
-              <button type="button" onClick={onReset} className="font-medium text-stone-900 underline">
-                내 정보 내용으로 되돌리기
-              </button>
-            </span>
-          )}
-        </div>
-        <CopyButton text={value} disabled={value === ''} />
-      </div>
-
-      {source === 'empty' && (
-        <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {profileItem
-            ? `내 정보의 '${profileItem.label}' 항목이 비어 있습니다. `
-            : `내 정보에 '${field.label}' 항목이 없습니다. `}
-          <Link to="/profile" className="font-medium underline">
-            내 정보로 가기
-          </Link>
-        </p>
-      )}
-    </li>
   )
 }

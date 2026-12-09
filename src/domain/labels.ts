@@ -22,6 +22,16 @@ export function labelKey(label: string): string {
   return KEY_BY_NAME.get(name) ?? name
 }
 
+/**
+ * 이 이름과 같은 항목으로 보는 이름을 모두 비교용 글자로 돌려준다.
+ * 채용 사이트의 칸 이름과 맞춰 볼 때 쓴다.
+ */
+export function sameNames(label: string): string[] {
+  const name = normalize(label)
+  const group = SYNONYM_GROUPS.find((names) => names.some((other) => normalize(other) === name))
+  return group ? group.map(normalize) : [name]
+}
+
 /** 두 항목 이름을 같은 항목으로 볼지 판단한다. */
 export function sameLabel(a: string, b: string): boolean {
   return labelKey(a) === labelKey(b)

@@ -7,36 +7,45 @@ import ProfilePage from './pages/ProfilePage.tsx'
 
 /**
  * 주소의 # 뒤에 화면 경로를 두는 HashRouter를 쓴다. GitHub Pages는 정적 파일만 내주므로,
- * 이렇게 해야 답안 화면 같은 하위 주소에서 새로고침하거나 주소로 바로 들어와도 열린다.
+ * 이렇게 해야 지원서 채우기 화면 같은 하위 주소에서 새로고침하거나 주소로 바로 들어와도 열린다.
  */
 export default function App() {
   return (
     <HashRouter>
-      <div className="min-h-dvh bg-stone-50 break-keep text-stone-900">
-        <header className="border-b border-stone-200 bg-white">
-          <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
-            <Link to="/" className="font-semibold tracking-tight">
-              apply-desk
-            </Link>
-            <Tabs />
-          </div>
-        </header>
-        <main className="mx-auto max-w-3xl px-4 py-8">
-          <Routes>
-            <Route path="/" element={<PostingsPage />} />
-            <Route path="/import" element={<ImportPage />} />
-            <Route path="/answers" element={<AnswersPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </main>
-      </div>
+      <Layout />
     </HashRouter>
   )
 }
 
+function Layout() {
+  // 지원서 채우기 화면은 양식과 인적사항을 좌우로 나란히 두므로 다른 화면보다 넓게 쓴다.
+  const width = useLocation().pathname.startsWith('/answers') ? 'max-w-6xl' : 'max-w-3xl'
+
+  return (
+    <div className="min-h-dvh bg-stone-50 break-keep text-stone-900">
+      <header className="border-b border-stone-200 bg-white">
+        <div className={`mx-auto flex h-14 items-center justify-between px-4 ${width}`}>
+          <Link to="/" className="font-semibold tracking-tight">
+            apply-desk
+          </Link>
+          <Tabs />
+        </div>
+      </header>
+      <main className={`mx-auto px-4 py-8 ${width}`}>
+        <Routes>
+          <Route path="/" element={<PostingsPage />} />
+          <Route path="/import" element={<ImportPage />} />
+          <Route path="/answers" element={<AnswersPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </main>
+    </div>
+  )
+}
+
 function Tabs() {
-  // 가져오기와 답안 화면도 공고에 딸린 화면이므로 "공고" 탭을 켠 채로 둔다.
+  // 가져오기와 지원서 채우기 화면도 공고에 딸린 화면이므로 "공고" 탭을 켠 채로 둔다.
   const onProfile = useLocation().pathname.startsWith('/profile')
   const tabClass = (active: boolean) =>
     `rounded-md px-3 py-1.5 text-sm font-medium ${

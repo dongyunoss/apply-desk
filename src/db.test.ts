@@ -4,9 +4,10 @@ import {
   db,
   deleteApiKey,
   deletePosting,
+  loadAnswers,
   loadApiKey,
-  loadOverrides,
   loadProfile,
+  markAutofilled,
   saveApiKey,
   saveProfile,
   savePostings,
@@ -22,6 +23,9 @@ const posting = (n: number, title = `공고 ${n}`): Posting => ({
   deadline: null,
   fields: [{ label: '지원동기', type: 'long', maxLength: 500 }],
 })
+
+/** 이 공고용으로 고친 답만 읽는다. */
+const loadOverrides = async (url: string) => (await loadAnswers(url)).overrides
 
 beforeEach(async () => {
   await Promise.all([db.postings.clear(), db.profile.clear(), db.answers.clear(), db.settings.clear()])
@@ -92,6 +96,40 @@ describe('setOverride', () => {
   it('고친 답이 하나도 남지 않으면 레코드를 지운다', async () => {
     await setOverride(url, '지원동기', '고친 답')
     await setOverride(url, '지원동기', undefined)
+    expect(await db.answers.count()).toBe(0)
+  })
+})
+
+describe('자동입력 여부', () => {
+  const url = posting(1).url
+
+  it('자동입력을 한 적이 없으면 하지 않았다고 알려 준다', async () => {
+    expect(await loadAnswers(url)).toEqual({ autofilled: false, overrides: {} })
+  })
+
+  it('자동입력을 했다고 적어 두면 공고별로 다시 읽을 수 있다', async () => {
+    await markAutofilled(url)
+    expect(await loadAnswers(url)).toEqual({ autofilled: true, overrides: {} })
+    expect((await loadAnswers(posting(2).url)).autofilled).toBe(false)
+  })
+
+  it('먼저 적어 둔 답을 지우지 않는다', async () => {
+    await setOverride(url, '지원동기', '먼저 적은 글')
+    await markAutofilled(url)
+    expect(await loadAnswers(url)).toEqual({ autofilled: true, overrides: { 지원동기: '먼저 적은 글' } })
+  })
+
+  it('고친 답을 모두 되돌려도 자동입력을 한 것은 남는다', async () => {
+    await markAutofilled(url)
+    await setOverride(url, '지원동기', '고친 답')
+    await setOverride(url, '지원동기', undefined)
+    expect(await loadAnswers(url)).toEqual({ autofilled: true, overrides: {} })
+  })
+
+  it('공고를 지우면 같이 지운다', async () => {
+    await savePostings([posting(1)])
+    await markAutofilled(url)
+    await deletePosting(url)
     expect(await db.answers.count()).toBe(0)
   })
 })

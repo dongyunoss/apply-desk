@@ -42,7 +42,7 @@ function PostingItem({ posting, today }: { posting: SavedPosting; today: Date })
   const closed = daysLeft !== null && daysLeft < 0
 
   const remove = () => {
-    if (window.confirm(`${posting.company} 공고를 삭제할까요? 이 공고의 답안도 같이 지워집니다.`)) {
+    if (window.confirm(`${posting.company} 공고를 삭제할까요? 이 공고에 채운 내용도 같이 지워집니다.`)) {
       void deletePosting(posting.url)
     }
   }
@@ -61,11 +61,9 @@ function PostingItem({ posting, today }: { posting: SavedPosting; today: Date })
         </p>
       </div>
       <div className="flex w-full justify-end gap-2 sm:w-auto">
-        {posting.fields.length > 0 && (
-          <Link to={answersPath(posting.url)} className={buttonClass.primary}>
-            답안
-          </Link>
-        )}
+        <Link to={answersPath(posting.url)} className={buttonClass.primary}>
+          지원서 채우기
+        </Link>
         <a href={posting.url} target="_blank" rel="noreferrer" className={buttonClass.secondary}>
           원문
         </a>

@@ -39,7 +39,7 @@ function Examples() {
     <section className="rounded-lg border border-stone-200 bg-white p-5">
       <h2 className="font-semibold">예시 공고로 써 보기</h2>
       <p className="mt-1 mb-4 text-sm text-stone-600">
-        API 키가 없으면 가상의 공고 5개를 넣어 목록과 답안 화면을 써 볼 수 있습니다.
+        API 키가 없으면 가상의 공고 5개를 넣어 목록과 지원서 채우기 화면을 써 볼 수 있습니다.
       </p>
       <button type="button" onClick={addExamples} className={buttonClass.secondary}>
         예시 공고 넣기

@@ -1,11 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
 import { fieldClass } from '../components/fieldClass.ts'
 import ImportOutcome, { type Outcome } from '../components/ImportOutcome.tsx'
 import { deleteApiKey, loadApiKey, saveApiKey, savePostings } from '../db.ts'
 import { CATEGORY_EXAMPLES } from '../domain/searchPrompt.ts'
 import { searchPostings, type SearchProgress } from '../postingSearch.ts'
+import type { SearchArrival } from './AnswersPage.tsx'
 
 const KEY_PAGE = 'https://platform.claude.com/settings/keys'
 
@@ -18,6 +20,7 @@ export default function AutoSearch() {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const running = useRef<AbortController | null>(null)
+  const navigate = useNavigate()
 
   // 찾는 도중에 화면을 떠나면 요청을 끊는다.
   useEffect(() => () => running.current?.abort(), [])
@@ -42,7 +45,14 @@ export default function AutoSearch() {
         onProgress: setProgress,
       })
       const saved = await savePostings(postings)
-      setOutcome({ ...saved, errors })
+      const outcome = { ...saved, errors }
+      if (postings.length === 0) {
+        setOutcome(outcome)
+        return
+      }
+      // 찾은 공고가 있으면 공고를 골라 지원서를 채우는 화면으로 바로 넘어간다.
+      const arrival: SearchArrival = { outcome, found: postings.map((posting) => posting.url) }
+      void navigate('/answers', { state: arrival })
     } catch (error) {
       if (controller.signal.aborted) setFailure('찾기를 중단했습니다.')
       else setFailure(error instanceof Error ? error.message : '공고를 찾다가 문제가 생겼습니다.')
@@ -56,8 +66,8 @@ export default function AutoSearch() {
     <section className="rounded-lg border border-stone-200 bg-white p-5">
       <h2 className="font-semibold">자동으로 찾기</h2>
       <p className="mt-1 mb-4 text-sm text-stone-600">
-        분야를 적으면 Claude가 웹에서 지금 지원할 수 있는 인턴 공고를 찾아 바로 저장합니다. 몇 분
-        걸릴 수 있습니다.
+        분야를 적으면 Claude가 웹에서 지금 지원할 수 있는 인턴 공고를 찾아 저장하고, 공고를 골라
+        지원서를 채우는 화면으로 넘어갑니다. 몇 분 걸릴 수 있습니다.
       </p>
 
       <form onSubmit={search}>

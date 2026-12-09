@@ -14,10 +14,19 @@ interface ProfileRecord {
   items: ProfileItem[]
 }
 
-/** 공고 하나에서 이 공고용으로 고친 답. 양식 항목 이름이 키다. */
+/** 공고 하나의 답안 상태. */
 interface AnswersRecord {
   url: string
+  /** 이 공고용으로 고친 답. 양식 항목 이름이 키다. */
   values: Record<string, string>
+  /** 이 공고에서 자동입력을 눌렀는지. 눌러야 내 정보가 양식에 채워진다. */
+  autofilled?: boolean
+}
+
+/** 화면에서 쓰는 공고 하나의 답안 상태 */
+export interface PostingAnswers {
+  autofilled: boolean
+  overrides: Record<string, string>
 }
 
 /** 앱 설정. 지금은 자동으로 찾기에 쓰는 Claude API 키 하나뿐이다. */
@@ -83,21 +92,31 @@ export async function saveProfile(items: ProfileItem[]): Promise<void> {
   await db.profile.put({ id: 'me', items })
 }
 
-/** 공고 하나에서 이 공고용으로 고친 답을 읽는다. */
-export async function loadOverrides(url: string): Promise<Record<string, string>> {
+/** 공고 하나의 답안 상태(자동입력을 했는지, 이 공고용으로 고친 답)를 읽는다. */
+export async function loadAnswers(url: string): Promise<PostingAnswers> {
   const record = await db.answers.get(url)
-  return record?.values ?? {}
+  return { autofilled: record?.autofilled === true, overrides: record?.values ?? {} }
+}
+
+/** 이 공고에서 자동입력을 했다고 적어 둔다. 고친 답은 그대로 둔다. */
+export function markAutofilled(url: string): Promise<void> {
+  return db.transaction('rw', db.answers, async () => {
+    const record = await db.answers.get(url)
+    await db.answers.put({ url, values: record?.values ?? {}, autofilled: true })
+  })
 }
 
 /** 양식 항목 하나의 고친 답을 저장한다. value가 undefined면 고친 답을 없앤다. */
 export function setOverride(url: string, label: string, value: string | undefined): Promise<void> {
   return db.transaction('rw', db.answers, async () => {
-    const values = { ...(await db.answers.get(url))?.values }
+    const record = await db.answers.get(url)
+    const values = { ...record?.values }
     if (value === undefined) delete values[label]
     else values[label] = value
 
-    if (Object.keys(values).length === 0) await db.answers.delete(url)
-    else await db.answers.put({ url, values })
+    // 남길 내용이 없는 기록은 지운다.
+    if (Object.keys(values).length === 0 && !record?.autofilled) await db.answers.delete(url)
+    else await db.answers.put({ ...record, url, values })
   })
 }
 
