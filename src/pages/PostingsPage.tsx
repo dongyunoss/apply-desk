@@ -6,6 +6,7 @@ import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { db, deletePosting, type SavedPosting } from '../db.ts'
 import { daysUntil, sortByDeadline } from '../domain/deadline.ts'
+import { sourceName } from '../domain/sources.ts'
 import { answersPath } from '../paths.ts'
 
 export default function PostingsPage() {
@@ -40,6 +41,7 @@ export default function PostingsPage() {
 function PostingItem({ posting, today }: { posting: SavedPosting; today: Date }) {
   const daysLeft = posting.deadline === null ? null : daysUntil(posting.deadline, today)
   const closed = daysLeft !== null && daysLeft < 0
+  const source = sourceName(posting.url)
 
   const remove = () => {
     if (window.confirm(`${posting.company} 공고를 삭제할까요? 이 공고에 채운 내용도 같이 지워집니다.`)) {
@@ -58,6 +60,7 @@ function PostingItem({ posting, today }: { posting: SavedPosting; today: Date })
         <p className="mt-1 text-sm text-stone-500">
           {posting.deadline === null ? '마감일 없음' : `${posting.deadline} 마감`}
           {posting.fields.length > 0 && ` · 양식 ${posting.fields.length}항목`}
+          {source && ` · ${source}`}
         </p>
       </div>
       <div className="flex w-full justify-end gap-2 sm:w-auto">

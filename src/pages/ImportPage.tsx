@@ -11,7 +11,7 @@ export default function ImportPage() {
   return (
     <Page
       title="공고 가져오기"
-      description="분야를 적으면 Claude가 웹에서 인턴 공고를 찾아 저장합니다."
+      description="분야를 적으면 Claude가 사람인, 잡코리아, 링커리어에서 인턴 공고를 찾아 저장합니다."
       action={
         <Link to="/" className={buttonClass.secondary}>
           목록으로

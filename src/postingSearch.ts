@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { parsePostingsText, type ImportResult } from './domain/importPostings.ts'
 import { buildSearchPrompt, SEARCH_LIMITS, SEARCH_SYSTEM_PROMPT } from './domain/searchPrompt.ts'
+import { keepFromSources } from './domain/sources.ts'
 
 type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam
 type BetaContentBlock = Anthropic.Beta.Messages.BetaContentBlock
@@ -34,7 +35,8 @@ export interface SearchRequest {
 export class SearchError extends Error {}
 
 /**
- * 분야에 맞는 인턴 공고를 Claude가 웹에서 찾게 하고, 규격에 맞는 공고를 돌려준다.
+ * 분야에 맞는 인턴 공고를 Claude가 사람인, 잡코리아, 링커리어에서 찾게 하고, 규격에 맞는 공고를 돌려준다.
+ * Claude가 다른 사이트의 공고를 섞어 답해도 여기서 걸러, 세 사이트의 공고만 돌려준다.
  *
  * 이 앱에서 밖으로 나가는 요청은 여기뿐이다. 분야와 오늘 날짜만 Claude API로 보내고,
  * 내 정보와 답안은 보내지 않는다.
@@ -48,7 +50,7 @@ export async function searchPostings(request: SearchRequest): Promise<ImportResu
     if (result === undefined) {
       throw new SearchError('공고를 찾지 못했습니다. 분야를 다르게 적어 다시 시도해 주세요.')
     }
-    return result
+    return keepFromSources(result)
   } catch (error) {
     throw error instanceof SearchError ? error : new SearchError(explain(error, sdk))
   }
@@ -74,6 +76,9 @@ async function askClaude(request: SearchRequest, Client: typeof Anthropic): Prom
         max_tokens: 32000,
         system: SEARCH_SYSTEM_PROMPT,
         output_config: { effort: 'medium' },
+        // 도구의 allowed_domains로 사이트를 묶지는 않는다. Anthropic의 크롤러가 접근할 수 없는 도메인이
+        // 목록에 있으면 요청 전체가 거절될 수 있는데, 세 사이트가 그런지 확인하지 못했다.
+        // 사이트는 지시문으로 정하고, 답에 섞인 다른 사이트의 공고는 keepFromSources가 걸러 낸다.
         tools: [
           {
             type: 'web_search_20260318',

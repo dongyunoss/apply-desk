@@ -3,6 +3,7 @@ import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import { EmptyState } from '../components/Page.tsx'
 import type { SavedPosting } from '../db.ts'
 import { daysUntil, sortByDeadline } from '../domain/deadline.ts'
+import { sourceName } from '../domain/sources.ts'
 
 interface PostingPickerProps {
   postings: SavedPosting[]
@@ -33,6 +34,7 @@ export default function PostingPicker({ postings, selectedUrl, foundUrls, today,
       <ul id="posting-picker" className="mt-3 max-h-72 space-y-1 overflow-y-auto">
         {sortByDeadline(postings, today).map((posting) => {
           const selected = posting.url === selectedUrl
+          const source = sourceName(posting.url)
           return (
             <li key={posting.url}>
               <button
@@ -51,6 +53,7 @@ export default function PostingPicker({ postings, selectedUrl, foundUrls, today,
                   <span className="block truncate text-xs text-stone-500">
                     {posting.company}
                     {posting.fields.length > 0 && ` · 양식 ${posting.fields.length}항목`}
+                    {source && ` · ${source}`}
                   </span>
                 </span>
                 {foundUrls.includes(posting.url) && (

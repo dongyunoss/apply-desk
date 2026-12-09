@@ -4,7 +4,7 @@ import { echoable, searchPostings, SearchError, SEARCH_MODEL, type SearchProgres
 
 const TODAY = new Date(2026, 11, 9)
 const POSTING = {
-  url: 'https://careers.example.com/jobs/1',
+  url: 'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1',
   company: '가상회사',
   title: '마케팅 인턴',
   deadline: '2026-12-31',
@@ -163,8 +163,20 @@ describe('searchPostings', () => {
     expect((await search(fetch)).postings).toEqual([POSTING])
   })
 
+  it('사람인, 잡코리아, 링커리어가 아닌 사이트의 공고는 빼고 이유를 돌려준다', async () => {
+    const jobkorea = { ...POSTING, url: 'https://www.jobkorea.co.kr/Recruit/GI_Read/2' }
+    const linkareer = { ...POSTING, url: 'https://linkareer.com/activity/3' }
+    const other = { ...POSTING, url: 'https://careers.example.com/jobs/4', company: '다른회사' }
+    const { fetch } = fakeFetch(reply({ blocks: [{ type: 'text', text: JSON.stringify([POSTING, other, jobkorea, linkareer]) }] }))
+
+    expect(await search(fetch)).toEqual({
+      postings: [POSTING, jobkorea, linkareer],
+      errors: ['다른회사 공고: 사람인, 잡코리아, 링커리어에 올라온 공고가 아니어서 저장하지 않았습니다 (careers.example.com)'],
+    })
+  })
+
   it('규격에 맞지 않는 공고는 이유와 함께 돌려준다', async () => {
-    const text = JSON.stringify([POSTING, { ...POSTING, url: 'https://careers.example.com/jobs/2', title: ' ' }])
+    const text = JSON.stringify([POSTING, { ...POSTING, url: 'https://www.jobkorea.co.kr/Recruit/GI_Read/2', title: ' ' }])
     const { fetch } = fakeFetch(reply({ blocks: [{ type: 'text', text }] }))
 
     expect(await search(fetch)).toEqual({

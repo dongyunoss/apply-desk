@@ -6,6 +6,7 @@ import { fieldClass } from '../components/fieldClass.ts'
 import ImportOutcome, { type Outcome } from '../components/ImportOutcome.tsx'
 import { deleteApiKey, loadApiKey, saveApiKey, savePostings } from '../db.ts'
 import { CATEGORY_EXAMPLES } from '../domain/searchPrompt.ts'
+import { SOURCE_NAMES } from '../domain/sources.ts'
 import { searchPostings, type SearchProgress } from '../postingSearch.ts'
 import type { SearchArrival } from './AnswersPage.tsx'
 
@@ -66,8 +67,9 @@ export default function AutoSearch() {
     <section className="rounded-lg border border-stone-200 bg-white p-5">
       <h2 className="font-semibold">자동으로 찾기</h2>
       <p className="mt-1 mb-4 text-sm text-stone-600">
-        분야를 적으면 Claude가 웹에서 지금 지원할 수 있는 인턴 공고를 찾아 저장하고, 공고를 골라
-        지원서를 채우는 화면으로 넘어갑니다. 몇 분 걸릴 수 있습니다.
+        분야를 적으면 Claude가 {SOURCE_NAMES}에서 지금 지원할 수 있는 인턴 공고를 찾아 저장하고,
+        공고를 골라 지원서를 채우는 화면으로 넘어갑니다. 다른 사이트의 공고는 저장하지 않습니다. 몇 분
+        걸릴 수 있습니다.
       </p>
 
       <form onSubmit={search}>
