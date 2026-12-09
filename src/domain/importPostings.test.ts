@@ -2,38 +2,43 @@ import { describe, expect, it } from 'vitest'
 import { parsePostingsText } from './importPostings.ts'
 import example from './posting.example.json'
 
+/** JSON이 들어 있는 글을 읽는다. JSON을 찾지 못하면 테스트를 실패시킨다. */
+function read(text: string) {
+  const result = parsePostingsText(text)
+  if (result === undefined) throw new Error('글에서 JSON을 찾지 못했습니다')
+  return result
+}
+
 const second = { ...example, url: 'https://careers.example.com/jobs/5678', company: '둘째컴퍼니' }
 
 describe('parsePostingsText', () => {
   it('JSON 배열을 읽는다', () => {
-    const result = parsePostingsText(JSON.stringify([example, second]))
+    const result = read(JSON.stringify([example, second]))
     expect(result.postings.map((p) => p.company)).toEqual(['예시컴퍼니', '둘째컴퍼니'])
     expect(result.errors).toEqual([])
   })
 
   it('공고 하나짜리 객체도 읽는다', () => {
-    expect(parsePostingsText(JSON.stringify(example)).postings).toHaveLength(1)
+    expect(read(JSON.stringify(example)).postings).toHaveLength(1)
   })
 
   it('설명과 코드 블록 표시가 붙은 글에서 JSON만 꺼낸다', () => {
     const text = `공고 2개를 찾았습니다.\n\n\`\`\`json\n${JSON.stringify([example, second], null, 2)}\n\`\`\`\n\n더 찾아볼까요?`
-    expect(parsePostingsText(text).postings).toHaveLength(2)
+    expect(read(text).postings).toHaveLength(2)
   })
 
   it('코드 블록 표시 없이 설명만 붙은 글도 읽는다', () => {
     const text = `결과입니다: ${JSON.stringify([example])} 이상입니다.`
-    expect(parsePostingsText(text).postings).toHaveLength(1)
+    expect(read(text).postings).toHaveLength(1)
   })
 
-  it('JSON이 없으면 오류를 알린다', () => {
-    const result = parsePostingsText('공고를 찾지 못했습니다.')
-    expect(result.postings).toEqual([])
-    expect(result.errors).toHaveLength(1)
+  it('글에 JSON이 없으면 없다고 알려 준다', () => {
+    expect(parsePostingsText('공고를 찾지 못했습니다.')).toBeUndefined()
   })
 
   it('규격에 맞는 공고만 받고, 맞지 않는 공고는 몇 번째인지 알린다', () => {
     const broken = { ...second, deadline: '1월 15일' }
-    const result = parsePostingsText(JSON.stringify([example, broken]))
+    const result = read(JSON.stringify([example, broken]))
     expect(result.postings.map((p) => p.company)).toEqual(['예시컴퍼니'])
     expect(result.errors).toEqual([
       '2번째 공고 (둘째컴퍼니): 마감일은 YYYY-MM-DD 형식의 날짜이거나 null이어야 합니다',
@@ -42,14 +47,14 @@ describe('parsePostingsText', () => {
 
   it('양식 항목의 오류는 몇 번째 항목인지 알린다', () => {
     const broken = { ...example, fields: [example.fields[0], { label: '자기소개', type: 'essay' }] }
-    expect(parsePostingsText(JSON.stringify([broken])).errors).toEqual([
+    expect(read(JSON.stringify([broken])).errors).toEqual([
       '1번째 공고 (예시컴퍼니): 양식 항목 2번의 종류는 short 또는 long이어야 합니다',
     ])
   })
 
   it('같은 주소가 여러 번 나오면 마지막 것을 쓴다', () => {
     const updated = { ...example, title: '수정된 제목' }
-    const result = parsePostingsText(JSON.stringify([example, updated]))
+    const result = read(JSON.stringify([example, updated]))
     expect(result.postings.map((p) => p.title)).toEqual(['수정된 제목'])
   })
 
@@ -60,7 +65,7 @@ describe('parsePostingsText', () => {
       title: '\t프론트엔드 인턴\n',
       fields: [{ label: ' 지원 동기 ', type: 'long', maxLength: 500 }],
     }
-    const [posting] = parsePostingsText(JSON.stringify([padded])).postings
+    const [posting] = read(JSON.stringify([padded])).postings
     expect(posting.company).toBe('예시컴퍼니')
     expect(posting.title).toBe('프론트엔드 인턴')
     expect(posting.fields[0].label).toBe('지원 동기')
@@ -68,7 +73,7 @@ describe('parsePostingsText', () => {
 
   it('공백뿐인 회사 이름, 공고 제목, 양식 항목 이름은 빈 값으로 보고 받지 않는다', () => {
     const blank = { ...example, company: '   ', title: ' ', fields: [{ label: '\t', type: 'short' }] }
-    const result = parsePostingsText(JSON.stringify([blank]))
+    const result = read(JSON.stringify([blank]))
     expect(result.postings).toEqual([])
     expect(result.errors).toEqual([
       '1번째 공고: 회사 이름이 비어 있습니다',
@@ -146,14 +151,14 @@ describe('규격에 맞지 않는 공고의 안내 문장', () => {
   ]
 
   it.each(cases)('%s', (_name, posting, expected) => {
-    const result = parsePostingsText(JSON.stringify([posting]))
+    const result = read(JSON.stringify([posting]))
     expect(result.postings).toEqual([])
     expect(result.errors).toEqual([`1번째 공고${expected.startsWith(':') ? '' : ' '}${expected}`])
   })
 
   it('한 공고에 문제가 여럿이면 하나씩 모두 알리고, 다른 공고는 그대로 받는다', () => {
     const broken = { url: 'https://example.com/jobs/2', company: '가상소프트', deadline: '내일', fields: [{ label: '', type: 'text' }] }
-    const result = parsePostingsText(JSON.stringify([base, broken]))
+    const result = read(JSON.stringify([base, broken]))
     expect(result.postings.map((p) => p.company)).toEqual(['예시테크'])
     expect(result.errors).toEqual([
       '2번째 공고 (가상소프트): 공고 제목이 없습니다',
@@ -169,7 +174,7 @@ describe('규격에 맞지 않는 공고의 안내 문장', () => {
       { ...base, title: ['인턴'], fields: {} },
       null,
     ]
-    const { errors } = parsePostingsText(JSON.stringify(broken))
+    const { errors } = read(JSON.stringify(broken))
     expect(errors.length).toBeGreaterThan(0)
     for (const error of errors) {
       expect(error).not.toMatch(/url|company|title|deadline|fields|label|type|maxLength|string|undefined|object|number/i)

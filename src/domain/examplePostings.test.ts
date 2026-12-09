@@ -6,10 +6,8 @@ const today = new Date(2026, 11, 8, 9, 0)
 const examples = buildExamplePostings(today)
 
 describe('buildExamplePostings', () => {
-  it('붙여넣기 칸에 넣은 JSON이 오류 없이 5개 모두 가져와진다', () => {
-    const result = parsePostingsText(JSON.stringify(examples, null, 2))
-    expect(result.errors).toEqual([])
-    expect(result.postings).toHaveLength(5)
+  it('5개 모두 공고 규격에 맞는다', () => {
+    expect(parsePostingsText(JSON.stringify(examples))).toEqual({ postings: examples, errors: [] })
   })
 
   it('마감일을 오늘 기준으로 만든다', () => {

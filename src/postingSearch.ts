@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import { NO_JSON_ERROR, parsePostingsText, type ImportResult } from './domain/importPostings.ts'
+import { parsePostingsText, type ImportResult } from './domain/importPostings.ts'
 import { buildSearchPrompt, SEARCH_LIMITS, SEARCH_SYSTEM_PROMPT } from './domain/searchPrompt.ts'
 
 type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam
@@ -45,7 +45,7 @@ export async function searchPostings(request: SearchRequest): Promise<ImportResu
   try {
     const text = await askClaude(request, sdk.default)
     const result = parsePostingsText(text)
-    if (result.errors[0] === NO_JSON_ERROR) {
+    if (result === undefined) {
       throw new SearchError('공고를 찾지 못했습니다. 분야를 다르게 적어 다시 시도해 주세요.')
     }
     return result

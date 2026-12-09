@@ -126,7 +126,7 @@ describe('searchPostings', () => {
     ])
     expect(body.tools.map((tool: { max_uses: number }) => tool.max_uses)).toEqual([5, 10])
     expect(body.messages).toHaveLength(1)
-    expect(body.messages[0].content).toContain('조건: 마케팅 분야')
+    expect(body.messages[0].content).toContain('분야: 마케팅\n')
     expect(body.messages[0].content).toContain('오늘 날짜는 2026-12-09입니다')
   })
 

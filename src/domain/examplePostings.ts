@@ -5,7 +5,7 @@ const short = (label: string): FormField => ({ label, type: 'short' })
 const long = (label: string, maxLength?: number): FormField => ({ label, type: 'long', maxLength })
 
 /**
- * AI 브라우저 없이도 앱을 써 볼 수 있게 넣어 주는 예시 공고 5개.
+ * API 키 없이도 앱을 써 볼 수 있게 넣어 주는 예시 공고 5개.
  * 회사와 주소는 모두 가상이고, 마감일은 언제 눌러도 같은 화면이 나오도록 오늘 기준으로 만든다.
  */
 export function buildExamplePostings(today: Date): Posting[] {

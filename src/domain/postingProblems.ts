@@ -18,7 +18,7 @@ const NAMES: Record<string, string> = {
 }
 
 /**
- * @param item 붙여넣은 공고 하나
+ * @param item 받은 공고 하나
  * @param path 문제가 있는 값의 위치. 예: ['title'], ['fields', 0, 'type']
  */
 export function explainProblem(item: unknown, path: PropertyKey[]): string {
