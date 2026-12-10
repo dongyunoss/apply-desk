@@ -28,15 +28,34 @@ export function sourceName(url: string): string | undefined {
   return SOURCES.find(({ domain }) => host === domain || host?.endsWith(`.${domain}`))?.name
 }
 
+/** 실제로는 없는 사이트에 쓰는 이름(예시 공고의 example.com 같은 것). 열 페이지가 없으므로 앱 안에 넣지 않는다. */
+const NOT_REAL = /(^|\.)(example\.(com|net|org)|example|test|invalid|localhost)$/
+
 /**
- * 공고 페이지를 이 앱 화면 안에 넣어(iframe) 보여 줄 수 있는 주소인지 본다.
+ * 공고 페이지를 이 앱 화면 안에 넣어(iframe) 보여 줄 수 있는 주소인지 본다. appOrigin은 이 앱이 열려 있는 사이트다.
  *
+ * https 주소면 어느 사이트든 넣어 본다. 이 앱이 https로 열리므로 http 주소는 브라우저가 넣어 주지 않는다.
  * 세 사이트의 공고 페이지는 다른 사이트의 화면 안에 들어가는 것을 막아 두지 않았다
  * (2026-12-10에 X-Frame-Options와 frame-ancestors가 없는 것, 실제로 열리는 것을 확인).
- * 다른 사이트는 확인하지 못했으므로 넣지 않는다. 이 앱이 https로 열리므로 http 주소도 넣을 수 없다.
+ * 다른 사이트는 막아 둔 곳이 많고, 막아 두었는지 이 앱이 미리 알 수 없다. 막아 둔 사이트는 빈 화면이 나온다.
+ *
+ * 이 앱과 같은 사이트의 주소는 넣지 않는다. 안에 넣은 페이지가 이 앱의 저장소를 읽을 수 있게 되기 때문이다.
  */
-export function canEmbed(url: string): boolean {
-  return parse(url)?.protocol === 'https:' && sourceName(url) !== undefined
+export function canEmbed(url: string, appOrigin?: string): boolean {
+  const parsed = parse(url)
+  if (parsed === undefined || parsed.protocol !== 'https:') return false
+  const host = parsed.hostname.toLowerCase()
+  if (!host.includes('.') || NOT_REAL.test(host)) return false
+  return parsed.origin !== appOrigin
+}
+
+/**
+ * 앱 안에 넣을 수 있는 주소 가운데 사람인, 잡코리아, 링커리어가 아닌 사이트의 것이면 그 사이트("https://사이트")를 돌려준다.
+ * 자동입력 확장 프로그램은 이런 사이트에 사용자가 하나씩 허용해 주어야 닿는다. 세 사이트거나 넣을 수 없는 주소면 undefined.
+ */
+export function otherSite(url: string, appOrigin?: string): string | undefined {
+  if (!canEmbed(url, appOrigin) || sourceName(url) !== undefined) return undefined
+  return `https://${hostOf(url)}`
 }
 
 /**

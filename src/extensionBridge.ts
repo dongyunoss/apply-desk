@@ -20,6 +20,7 @@ import type { PageCommand, PageSnapshot } from './domain/pageAgent.ts'
  *
  * 여기서 "채용 사이트 페이지"는 이 화면 안에 열린 것과, 이 브라우저의 다른 탭이나 창에 열려 있는
  * 사람인, 잡코리아, 링커리어 페이지를 모두 가리킨다(확장 프로그램 1.2.0부터. 그 전에는 이 화면 안의 것만).
+ * 1.3.0부터는 사용자가 하나씩 허용해 준 다른 사이트의 페이지도 든다.
  */
 
 /** 확장 프로그램이 이 화면에 붙어 있으면 그 버전, 없으면 null. */
@@ -59,21 +60,58 @@ function ask(name: string, body: object, timeoutMs: number): Promise<unknown> {
   })
 }
 
+/** 확장 프로그램이 보내는 알림(name)을 들을 때마다 listener를 부른다. 듣기를 그만두는 함수를 돌려준다. */
+function onNotice(name: string, listener: () => void): () => void {
+  const listen = (event: MessageEvent) => {
+    // 이 화면에 붙은 확장 프로그램의 스크립트가 보낸 알림만 받는다. 안에 열린 페이지가 보낸 것은 받지 않는다.
+    if (event.source !== window || event.origin !== location.origin) return
+    const data: unknown = event.data
+    if (typeof data === 'object' && data !== null && (data as { applyDesk?: unknown }).applyDesk === name) listener()
+  }
+  window.addEventListener('message', listen)
+  return () => window.removeEventListener('message', listen)
+}
+
 /**
  * 채용 사이트 페이지에 적는 칸이 새로 보일 때마다 listener를 부른다(확장 프로그램 1.2.0부터).
  * 알림에는 아무 내용도 실려 오지 않는다. 듣기를 그만두는 함수를 돌려준다.
  */
 export function onPagesChanged(listener: () => void): () => void {
-  const listen = (event: MessageEvent) => {
-    // 이 화면에 붙은 확장 프로그램의 스크립트가 보낸 알림만 받는다. 안에 열린 페이지가 보낸 것은 받지 않는다.
-    if (event.source !== window || event.origin !== location.origin) return
-    const data: unknown = event.data
-    if (typeof data === 'object' && data !== null && (data as { applyDesk?: unknown }).applyDesk === 'page-changed') {
-      listener()
-    }
-  }
-  window.addEventListener('message', listen)
-  return () => window.removeEventListener('message', listen)
+  return onNotice('page-changed', listener)
+}
+
+/**
+ * 사용자가 허용해 준 사이트가 늘거나 줄 때마다 listener를 부른다(확장 프로그램 1.3.0부터).
+ * 어느 사이트인지는 실려 오지 않는다. 듣기를 그만두는 함수를 돌려준다.
+ */
+export function onAccessChanged(listener: () => void): () => void {
+  return onNotice('access-changed', listener)
+}
+
+/** 브라우저의 허용 창에 사용자가 답하기를 기다리는 시간 */
+const ALLOW_TIMEOUT_MS = 120_000
+
+const readAllowed = (answer: unknown): boolean | null => {
+  if (typeof answer !== 'object' || answer === null) return null
+  const { ok, allowed } = answer as { ok?: unknown; allowed?: unknown }
+  return ok === true && typeof allowed === 'boolean' ? allowed : null
+}
+
+/**
+ * 확장 프로그램이 이 사이트(site는 "https://사이트")에 닿아도 된다고 허용받았는지 묻는다(확장 프로그램 1.3.0부터).
+ * 알 수 없으면 null.
+ */
+export async function siteAllowed(site: string): Promise<boolean | null> {
+  return readAllowed(await ask('site', { origin: site }, TIMEOUT_MS))
+}
+
+/**
+ * 확장 프로그램이 이 사이트에 닿아도 되는지 브라우저가 사용자에게 묻게 한다(확장 프로그램 1.3.0부터).
+ * 사용자가 누른 직후에 불러야 브라우저가 묻는다. 이미 허용한 사이트면 묻지 않고 허용으로 끝난다.
+ * 사용자가 허용하면 true, 거절하면 false, 묻지 못했거나 답을 받지 못했으면 null.
+ */
+export async function allowSite(site: string): Promise<boolean | null> {
+  return readAllowed(await ask('allow', { origin: site }, ALLOW_TIMEOUT_MS))
 }
 
 /**

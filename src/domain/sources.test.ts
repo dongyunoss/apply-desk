@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Posting } from './posting.ts'
-import { canEmbed, isListingPage, keepFromSources, sourceName, SOURCE_DOMAINS } from './sources.ts'
+import { canEmbed, isListingPage, keepFromSources, otherSite, sourceName, SOURCE_DOMAINS } from './sources.ts'
 
 describe('sourceName', () => {
   it.each([
@@ -99,12 +99,63 @@ describe('canEmbed', () => {
   })
 
   it.each([
+    'https://careers.gasang.co.kr/apply/12',
+    'https://recruit.gasang-corp.com/',
+    'https://gasang.kr:8443/apply?id=1',
+  ])('다른 사이트의 https 주소도 화면 안에 넣어 본다: %s', (url) => {
+    expect(canEmbed(url, 'https://dongyunoss.github.io')).toBe(true)
+  })
+
+  it.each([
     'https://example.com/careers/yesi-tech/frontend-intern',
+    'https://careers.example.org/apply/12',
+    'https://gasang.example/apply',
+    'https://gasang.test/apply',
+    'https://localhost/apply',
+    'https://intranet/apply',
     'http://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1',
+    'http://careers.gasang.co.kr/apply/12',
     'https://saramin.co.kr.example.com/zf_user/jobs/relay/view?rec_idx=1',
     'javascript:alert(1)',
+    'data:text/html,<h1>x</h1>',
     '주소가 아님',
-  ])('다른 사이트나 https가 아닌 주소는 넣지 않는다: %s', (url) => {
-    expect(canEmbed(url)).toBe(false)
+  ])('실제로 없는 사이트(예시 공고)나 https가 아닌 주소는 넣지 않는다: %s', (url) => {
+    expect(canEmbed(url, 'https://dongyunoss.github.io')).toBe(false)
+  })
+
+  it('이 앱과 같은 사이트의 주소는 넣지 않는다', () => {
+    expect(canEmbed('https://dongyunoss.github.io/apply-desk/', 'https://dongyunoss.github.io')).toBe(false)
+    expect(canEmbed('https://dongyunoss.github.io/other/', 'https://dongyunoss.github.io')).toBe(false)
+    expect(canEmbed('https://dongyunoss.github.io/apply-desk/', 'http://localhost:5173')).toBe(true)
+  })
+})
+
+describe('otherSite', () => {
+  it('세 사이트가 아닌 사이트면 그 사이트를 돌려준다. 포트와 경로는 뗀다', () => {
+    expect(otherSite('https://Careers.Gasang.co.kr/apply/12?x=1')).toBe('https://careers.gasang.co.kr')
+    expect(otherSite('https://gasang.kr:8443/apply')).toBe('https://gasang.kr')
+  })
+
+  it.each([
+    'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1',
+    'https://m.jobkorea.co.kr/Recruit/GI_Read/1',
+    'https://linkareer.com/activity/1',
+  ])('세 사이트면 undefined: %s', (url) => {
+    expect(otherSite(url)).toBeUndefined()
+  })
+
+  it.each(['https://example.com/careers/yesi-tech/frontend-intern', 'http://careers.gasang.co.kr/apply', '주소가 아님'])(
+    '앱 안에 넣을 수 없는 주소면 undefined: %s',
+    (url) => {
+      expect(otherSite(url)).toBeUndefined()
+    },
+  )
+
+  it('세 사이트처럼 보이게 지은 다른 사이트는 다른 사이트로 본다', () => {
+    expect(otherSite('https://www.saramin.co.kr.gasang.kr/apply')).toBe('https://www.saramin.co.kr.gasang.kr')
+  })
+
+  it('이 앱과 같은 사이트면 undefined', () => {
+    expect(otherSite('https://dongyunoss.github.io/x', 'https://dongyunoss.github.io')).toBeUndefined()
   })
 })

@@ -7,6 +7,7 @@ import {
   AUTO_EXTENSION_VERSION,
   EXTENSION_VERSION,
   extensionFiles,
+  SITES_EXTENSION_VERSION,
   versionAtLeast,
 } from './extensionFiles.ts'
 
@@ -28,7 +29,7 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
     ])
   })
 
-  it('이 앱 화면과 세 채용 사이트에서만 동작하고, 권한은 스크립트 실행 하나만 받는다', () => {
+  it('설치하면 이 앱 화면과 세 채용 사이트에서만 동작하고, 권한은 스크립트 실행 하나만 받는다', () => {
     const manifest = JSON.parse(file('manifest.json'))
     expect(manifest.manifest_version).toBe(3)
     expect(manifest.version).toBe(EXTENSION_VERSION)
@@ -49,6 +50,13 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
       },
     ])
     expect(manifest.background).toEqual({ service_worker: 'background.js' })
+  })
+
+  it('다른 사이트는 처음부터 닿지 않고, 사용자가 허용할 수 있는 것으로만 적어 둔다 (https만)', () => {
+    const manifest = JSON.parse(file('manifest.json'))
+    expect(manifest.optional_host_permissions).toEqual(['https://*/*'])
+    expect(manifest.host_permissions.some((pattern: string) => pattern.includes('://*/'))).toBe(false)
+    expect(JSON.stringify(manifest)).not.toContain('<all_urls>')
   })
 
   it('앱 주소의 포트는 빼고 적는다', () => {
@@ -76,7 +84,20 @@ describe('extensionFiles: 화면과 주고받는 말', () => {
   it('양식이 바뀌었다는 알림도 같은 말을 쓴다', () => {
     expect(file('watch.js')).toContain("chrome.runtime.sendMessage({ kind: 'page-changed' }")
     expect(file('background.js')).toContain("message.kind === 'page-changed'")
-    expect(file('bridge.js')).toContain("window.postMessage({ applyDesk: 'page-changed' }, location.origin)")
+    expect(file('bridge.js')).toContain("const NOTICES = ['page-changed', 'access-changed']")
+    expect(file('bridge.js')).toContain('window.postMessage({ applyDesk: message.kind }, location.origin)')
+  })
+
+  it('다른 사이트를 허용받았는지 묻고 허용을 청하는 말도 같다', () => {
+    const bridge = file('bridge.js')
+    expect(bridge).toContain("'site-request': { result: 'site-result'")
+    expect(bridge).toContain("'allow-request': { result: 'allow-result'")
+    expect(bridge).toContain("kind: 'site', origin: message.origin")
+    expect(bridge).toContain("kind: 'allow-site', origin: message.origin")
+    const background = file('background.js')
+    expect(background).toContain("message.kind === 'site'")
+    expect(background).toContain("message.kind === 'allow-site'")
+    expect(background).toContain("tellApp('access-changed')")
   })
 
   it('화면 자신이 보낸 요청만 받는다', () => {
@@ -178,15 +199,37 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
   const APP_URL = 'https://dongyunoss.github.io/apply-desk/'
   type Listener = (message: unknown, sender: object, respond: (answer: unknown) => void) => unknown
   interface Injection {
-    target: { tabId: number; allFrames: boolean }
-    args: unknown[]
-    injectImmediately: boolean
+    target: { tabId: number; allFrames?: boolean; frameIds?: number[] }
+    args?: unknown[]
+    files?: string[]
+    injectImmediately?: boolean
   }
+  interface Registered {
+    id: string
+    matches: string[]
+    js?: string[]
+    runAt?: string
+    allFrames?: boolean
+    persistAcrossSessions?: boolean
+  }
+  type PermissionListener = (change: { origins?: string[] }) => void
 
-  /** background.js를 가짜 chrome으로 실행한다. tabs는 열려 있는 탭들이다. */
-  const start = (tabs: Array<{ id: number; url: string; discarded?: boolean }>) => {
+  /**
+   * background.js를 가짜 chrome으로 실행한다. tabs는 열려 있는 탭들이고, granted는 사용자가 이미 허용해 준 사이트의 주소 규칙이다.
+   * answer는 브라우저의 허용 창에서 사용자가 고를 답이다.
+   */
+  const start = (
+    tabs: Array<{ id: number; url: string; discarded?: boolean; frames?: Array<{ frameId: number; host: string }> }>,
+    granted: string[] = [],
+    answer = true,
+  ) => {
     const injections: Injection[] = []
     const sent: Array<{ tabId: number; message: unknown; options: unknown }> = []
+    const requested: string[][] = []
+    const registered: Registered[] = []
+    const origins = [...granted]
+    const added: PermissionListener[] = []
+    const removed: PermissionListener[] = []
     let listener: Listener | undefined
     // 브라우저의 주소 규칙처럼, "*.사이트"는 그 사이트 자체와 그 아래의 모든 주소에 맞는다.
     const matches = (url: string, pattern: string) =>
@@ -200,7 +243,26 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       runtime: {
         id: 'ext',
         getManifest: () => JSON.parse(file('manifest.json', APP_URL)),
-        onMessage: { addListener: (added: Listener) => (listener = added) },
+        onMessage: { addListener: (heard: Listener) => (listener = heard) },
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+      },
+      permissions: {
+        // 브라우저는 앱 화면의 사이트를 경로 없이 돌려준다.
+        getAll: async () => ({
+          origins: ['https://dongyunoss.github.io/*', 'https://*.saramin.co.kr/*', 'https://*.jobkorea.co.kr/*', 'https://*.linkareer.com/*', ...origins],
+        }),
+        contains: async ({ origins: asked }: { origins: string[] }) => asked.every((pattern) => origins.includes(pattern)),
+        request: async ({ origins: asked }: { origins: string[] }) => {
+          requested.push(asked)
+          if (!answer) return false
+          const fresh = asked.filter((pattern) => !origins.includes(pattern))
+          origins.push(...fresh)
+          if (fresh.length > 0) for (const tell of added) tell({ origins: fresh })
+          return true
+        },
+        onAdded: { addListener: (heard: PermissionListener) => void added.push(heard) },
+        onRemoved: { addListener: (heard: PermissionListener) => void removed.push(heard) },
       },
       tabs: {
         query: async ({ url }: { url: string[] }) =>
@@ -210,7 +272,25 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       scripting: {
         executeScript: async (injection: Injection) => {
           injections.push(injection)
+          if (injection.files !== undefined) return []
+          // 인자가 하나뿐인 것은 "이 프레임이 그 사이트의 것인가"를 묻는 코드다.
+          if (injection.args?.length === 1) {
+            const hosts = injection.args[0] as string[]
+            const frames = tabs.find((tab) => tab.id === injection.target.tabId)?.frames ?? []
+            return frames.map((frame) => ({ frameId: frame.frameId, result: hosts.includes(frame.host) }))
+          }
           return [{ frameId: 0, result: null }, { frameId: 3, result: [`tab ${injection.target.tabId}`] }]
+        },
+        getRegisteredContentScripts: async ({ ids }: { ids: string[] }) => registered.filter((script) => ids.includes(script.id)),
+        registerContentScripts: async (scripts: Registered[]) => void registered.push(...scripts),
+        updateContentScripts: async (scripts: Array<{ id: string; matches: string[] }>) => {
+          for (const script of scripts) {
+            const found = registered.find((one) => one.id === script.id)
+            if (found !== undefined) found.matches = script.matches
+          }
+        },
+        unregisterContentScripts: async ({ ids }: { ids: string[] }) => {
+          for (const id of ids) registered.splice(registered.findIndex((script) => script.id === id), 1)
         },
       },
     }
@@ -223,7 +303,14 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       new Promise<unknown>((resolve) => {
         if (heard(message, { id: 'ext', ...sender }, resolve) !== true) resolve(undefined)
       })
-    return { ask, injections, sent }
+    /** 사용자가 브라우저의 설정에서 허용을 거둔 것처럼 꾸민다. */
+    const revoke = (pattern: string) => {
+      origins.splice(origins.indexOf(pattern), 1)
+      for (const tell of removed) tell({ origins: [pattern] })
+    }
+    /** 뒤따라 하는 일(등록 맞추기, 알림)이 끝나기를 기다린다. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    return { ask, injections, sent, requested, registered, revoke, settle }
   }
   const app = { tab: { id: 1 }, frameId: 0, url: `${APP_URL}#/apply?url=x` }
   const look = { kind: 'agent', command: { kind: 'look', secrets: [] } }
@@ -238,7 +325,7 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
   it('지원하기 화면 안의 페이지와 다른 탭의 채용 사이트 페이지에서 실행한다. 다른 사이트의 탭과 잠든 탭은 뺀다', async () => {
     const { ask, injections } = start(openTabs)
     const answer = await ask(look, app)
-    expect(injections.map((injection) => [injection.target.tabId, injection.args.at(-1)])).toEqual([
+    expect(injections.map((injection) => [injection.target.tabId, injection.args?.at(-1)])).toEqual([
       [1, false],
       [2, true],
       [5, true],
@@ -265,6 +352,106 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
     expect(await ask({ kind: 'agent', command: { kind: 'tell', text: '채웠습니다' } }, app)).toMatchObject({ ok: true })
   })
 
+  describe('사용자가 허용해 준 다른 사이트', () => {
+    const SITE = 'https://careers.gasang.co.kr'
+    const PATTERN = 'https://careers.gasang.co.kr/*'
+    const moreTabs = [
+      { id: 1, url: `${APP_URL}#/apply?url=x`, frames: [{ frameId: 0, host: 'dongyunoss.github.io' }, { frameId: 8, host: 'careers.gasang.co.kr' }, { frameId: 9, host: 'www.saramin.co.kr' }] },
+      { id: 2, url: 'https://www.jobkorea.co.kr/Recruit/Apply' },
+      { id: 6, url: 'https://careers.gasang.co.kr/apply/12', frames: [{ frameId: 0, host: 'careers.gasang.co.kr' }] },
+      { id: 7, url: 'https://shop.gasang.co.kr/' },
+    ]
+
+    it('허용받지 않은 사이트의 탭에서는 실행하지 않는다', async () => {
+      const { ask, injections } = start(moreTabs)
+      await ask(look, app)
+      expect(injections.map((injection) => injection.target.tabId)).toEqual([1, 2])
+    })
+
+    it('허용받은 사이트의 탭에서는 실행한다. 이름이 비슷한 다른 사이트의 탭은 뺀다', async () => {
+      const { ask, injections } = start(moreTabs, [PATTERN])
+      await ask(look, app)
+      expect(injections.map((injection) => [injection.target.tabId, injection.args?.at(-1)])).toEqual([
+        [1, false],
+        [2, true],
+        [6, true],
+      ])
+    })
+
+    it('허용받았는지 물으면 알려 준다', async () => {
+      expect(await start(moreTabs).ask({ kind: 'site', origin: SITE }, app)).toEqual({ ok: true, allowed: false })
+      expect(await start(moreTabs, [PATTERN]).ask({ kind: 'site', origin: SITE }, app)).toEqual({ ok: true, allowed: true })
+    })
+
+    it('허용을 청하면 그 사이트 하나만 브라우저에 묻고, 사용자의 답을 돌려준다', async () => {
+      const yes = start(moreTabs)
+      expect(await yes.ask({ kind: 'allow-site', origin: SITE }, app)).toEqual({ ok: true, allowed: true })
+      expect(yes.requested).toEqual([[PATTERN]])
+
+      const no = start(moreTabs, [], false)
+      expect(await no.ask({ kind: 'allow-site', origin: SITE }, app)).toEqual({ ok: true, allowed: false })
+      await no.settle()
+      expect(no.registered).toEqual([])
+    })
+
+    it.each([
+      'http://careers.gasang.co.kr',
+      'https://careers.gasang.co.kr/apply',
+      'https://*.gasang.co.kr',
+      'https://*',
+      'https://dongyunoss.github.io',
+      'https://intranet',
+      '<all_urls>',
+      '*://*/*',
+      'chrome://extensions',
+      '',
+      42,
+      null,
+    ])('받을 수 없는 사이트 주소로는 묻지 않는다: %s', async (origin) => {
+      const { ask, requested } = start(moreTabs)
+      expect(await ask({ kind: 'allow-site', origin }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(await ask({ kind: 'site', origin }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(requested).toEqual([])
+    })
+
+    it('apply-desk 화면이 아닌 곳에서 온 청은 듣지 않는다', async () => {
+      const { ask, requested } = start(moreTabs)
+      const fromSite = { tab: { id: 6 }, frameId: 0, url: 'https://careers.gasang.co.kr/apply/12' }
+      expect(await ask({ kind: 'allow-site', origin: 'https://evil.gasang.kr' }, fromSite)).toBeUndefined()
+      expect(await ask({ kind: 'allow-site', origin: SITE }, { ...app, frameId: 8 })).toBeUndefined()
+      expect(requested).toEqual([])
+    })
+
+    it('허용받으면 그 사이트의 페이지에 watch.js가 붙게 등록하고, 이미 열려 있는 그 사이트의 프레임에도 붙이고, 화면에 알린다', async () => {
+      const { ask, injections, registered, sent, settle } = start(moreTabs)
+      await ask({ kind: 'allow-site', origin: SITE }, app)
+      await settle()
+      expect(registered).toEqual([
+        { id: 'apply-desk-watch-more', matches: [PATTERN], js: ['watch.js'], runAt: 'document_idle', allFrames: true, persistAcrossSessions: true },
+      ])
+      // 앱 탭에서는 그 사이트의 프레임(8)에만, 그 사이트의 탭에서는 맨 위 프레임에 붙인다. 사람인 프레임(9)과 앱 화면(0)에는 다시 붙이지 않는다.
+      expect(injections.filter((injection) => injection.files !== undefined)).toEqual([
+        { target: { tabId: 1, frameIds: [8] }, files: ['watch.js'] },
+        { target: { tabId: 6, frameIds: [0] }, files: ['watch.js'] },
+      ])
+      expect(sent).toEqual([{ tabId: 1, message: { kind: 'access-changed' }, options: { frameId: 0 } }])
+    })
+
+    it('사이트를 더 허용받으면 등록을 고치고, 허용을 다 거두면 등록을 지운다', async () => {
+      const { ask, registered, revoke, sent, settle } = start(moreTabs, [PATTERN])
+      await ask({ kind: 'allow-site', origin: 'https://recruit.gasang.kr' }, app)
+      await settle()
+      expect(registered.map((script) => script.matches)).toEqual([[PATTERN, 'https://recruit.gasang.kr/*']])
+      revoke(PATTERN)
+      await settle()
+      expect(registered.map((script) => script.matches)).toEqual([['https://recruit.gasang.kr/*']])
+      revoke('https://recruit.gasang.kr/*')
+      await settle()
+      expect(registered).toEqual([])
+      expect(sent.map((one) => one.message)).toEqual([{ kind: 'access-changed' }, { kind: 'access-changed' }, { kind: 'access-changed' }])
+    })
+  })
+
   it('채용 사이트 페이지의 양식이 바뀌면 열려 있는 apply-desk 화면에 그 사실만 전한다', async () => {
     const { ask, sent, injections } = start(openTabs)
     await ask({ kind: 'page-changed' }, { tab: { id: 2 }, frameId: 4, url: 'https://www.jobkorea.co.kr/Recruit/Apply' })
@@ -282,6 +469,11 @@ describe('versionAtLeast', () => {
     expect(versionAtLeast('2.0', '1.9.3')).toBe(true)
     expect(versionAtLeast('1.1', '1.1.0')).toBe(true)
     expect(versionAtLeast('', '1.1.0')).toBe(false)
+  })
+
+  it('다른 사이트 채우기는 1.3.0부터 된다', () => {
+    expect(versionAtLeast('1.2.0', SITES_EXTENSION_VERSION)).toBe(false)
+    expect(versionAtLeast(EXTENSION_VERSION, SITES_EXTENSION_VERSION)).toBe(true)
   })
 
   it('누르지 않아도 채우기는 1.2.0부터 된다', () => {

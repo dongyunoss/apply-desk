@@ -38,7 +38,7 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
       </h3>
       <p className="mt-1 text-xs text-stone-600">
         {update
-          ? `새 버전(${EXTENSION_VERSION})이 있어야 지원서 칸이 보일 때 누르지 않아도 채워지고, 새 탭이나 새 창에 열린 지원서도 채워집니다.`
+          ? `새 버전(${EXTENSION_VERSION})이 있어야 지원서 칸이 보일 때 누르지 않아도 채워지고, 새 탭이나 새 창에 열린 지원서와 ${SOURCE_NAMES}가 아닌 사이트의 지원서도 채워집니다.`
           : '한 번만 설치하면, 그 뒤로는 지원서 칸이 보일 때마다 저장해 둔 인적사항이 알아서 채워집니다. 컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다.'}
       </p>
       <ol className="mt-3 list-decimal space-y-3 pl-5">
@@ -69,9 +69,10 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
         </li>
       </ol>
       <p className="mt-3 text-xs text-stone-500">
-        확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지에서만 동작합니다. 내 정보를 저장하거나 어디로 보내지
-        않고, 이 지원하기 화면을 열어 둔 동안 그 사이트들의 페이지에서 양식을 읽고 칸에 넣기만 합니다. 브라우저의
-        공식 스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
+        확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지에서 동작합니다. 다른 사이트는 그 사이트의 링크를 열 때
+        브라우저가 허용할지 묻고, 허용한 사이트에서만 동작합니다. 내 정보를 저장하거나 어디로 보내지 않고, 이
+        지원하기 화면을 열어 둔 동안 그 사이트들의 페이지에서 양식을 읽고 칸에 넣기만 합니다. 브라우저의 공식
+        스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
       </p>
     </div>
   )

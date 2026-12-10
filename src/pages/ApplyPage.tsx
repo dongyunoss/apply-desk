@@ -12,14 +12,22 @@ import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { daysUntil } from '../domain/deadline.ts'
 import { fillNotice } from '../domain/extensionFill.ts'
 import type { ProfileItem } from '../domain/profile.ts'
-import { canEmbed, SOURCE_NAMES, sourceName } from '../domain/sources.ts'
-import { AGENT_EXTENSION_VERSION, AUTO_EXTENSION_VERSION, versionAtLeast } from '../extension/extensionFiles.ts'
+import { canEmbed, otherSite, SOURCE_NAMES, sourceName } from '../domain/sources.ts'
 import {
+  AGENT_EXTENSION_VERSION,
+  AUTO_EXTENSION_VERSION,
+  SITES_EXTENSION_VERSION,
+  versionAtLeast,
+} from '../extension/extensionFiles.ts'
+import {
+  allowSite,
   embeddedPages,
   extensionVersion,
   fillEmbeddedPages,
   lookAtForms,
+  onAccessChanged,
   onPagesChanged,
+  siteAllowed,
   tellPages,
 } from '../extensionBridge.ts'
 import { runFormAgent } from '../formAgent.ts'
@@ -57,8 +65,11 @@ const pageNote = (filled: string[]) =>
  * Claude API 키까지 넣어 두면 채우는 일을 AI가 한다. Claude가 양식을 보고 어느 칸에 무엇을 넣을지 정하고,
  * 확장 프로그램이 그대로 넣는다. 키가 없으면 이름이 같은 빈 칸만 채운다.
  *
- * 저장해 둔 공고 가운데 사람인, 잡코리아, 링커리어의 공고만 안에 넣는다. 주소만 바꿔서 아무 사이트나
- * 이 앱 안에 띄우게 할 수는 없다.
+ * 저장해 둔 공고만 안에 넣는다. 다른 사이트의 주소는 사용자가 링크로 바로 열기에 직접 넣어야 저장되므로,
+ * 남이 만든 이 앱의 주소만으로 아무 사이트나 이 앱 안에 띄우게 할 수는 없다.
+ *
+ * 사람인, 잡코리아, 링커리어가 아닌 사이트는 확장 프로그램이 처음부터 닿지 못한다. 그 사이트를 채워도 되는지
+ * 브라우저가 사용자에게 묻고, 허용한 사이트만 채운다.
  */
 export default function ApplyPage() {
   const [params] = useSearchParams()
@@ -135,15 +146,49 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
   const onChanged = useRef(() => {})
 
   const site = sourceName(posting.url)
-  const embedded = canEmbed(posting.url)
+  const embedded = canEmbed(posting.url, location.origin)
+  // 사람인, 잡코리아, 링커리어가 아닌 사이트면 그 사이트("https://사이트"). 확장 프로그램은 허용받아야 이 사이트에 닿는다.
+  const more = otherSite(posting.url, location.origin)
+  const moreName = more?.replace('https://', '')
   const entries = buildAutofillEntries(profile)
   const { items, values } = agentItems(profile)
 
-  // 예전 확장 프로그램(1.0.0)은 이름이 같은 칸 채우기만 하고, 1.1.0은 눌러야만 채운다.
+  // 예전 확장 프로그램(1.0.0)은 이름이 같은 칸 채우기만 하고, 1.1.0은 눌러야만 채운다. 다른 사이트는 1.3.0부터 닿는다.
   const agentReady = extension !== null && versionAtLeast(extension, AGENT_EXTENSION_VERSION)
   const autoReady = extension !== null && versionAtLeast(extension, AUTO_EXTENSION_VERSION)
-  const agentOn = embedded && agentReady && apiKey !== ''
-  const autoOn = embedded && autoReady && auto && entries.length > 0
+  const sitesReady = extension !== null && versionAtLeast(extension, SITES_EXTENSION_VERSION)
+  // 다른 사이트를 채워도 된다고 허용받았는지. null은 아직 모름, asked는 방금 물었는데 사용자가 거절했거나 묻지 못한 것이다.
+  const [access, setAccess] = useState<{ allowed: boolean | null; asked: 'denied' | 'failed' | null }>({
+    allowed: null,
+    asked: null,
+  })
+  // 확장 프로그램이 이 공고의 사이트에 닿을 수 있는지
+  const reachable = embedded && (more === undefined || (sitesReady && access.allowed === true))
+  const agentOn = reachable && agentReady && apiKey !== ''
+  const autoOn = reachable && autoReady && auto && entries.length > 0
+
+  // 다른 사이트면 허용받았는지 알아보고, 허용이 바뀌면(링크를 열 때 뜬 브라우저의 물음에 답했을 때) 다시 알아본다.
+  useEffect(() => {
+    if (more === undefined || !sitesReady) return
+    let stopped = false
+    const check = () =>
+      void siteAllowed(more).then((allowed) => {
+        if (!stopped) setAccess((now) => (now.allowed === allowed ? now : { allowed, asked: allowed ? null : now.asked }))
+      })
+    check()
+    const stop = onAccessChanged(check)
+    return () => {
+      stopped = true
+      stop()
+    }
+  }, [more, sitesReady])
+
+  /** 이 사이트를 채워도 되는지 브라우저가 사용자에게 묻게 한다. 누른 직후에 불러야 한다. */
+  const askAccess = async () => {
+    if (more === undefined) return
+    const allowed = await allowSite(more)
+    setAccess({ allowed: allowed === true, asked: allowed === true ? null : allowed === false ? 'denied' : 'failed' })
+  }
 
   /** 이름이 같은 빈 칸만 채운다. quiet이면 채운 칸이 없을 때 아무 말도 하지 않는다. */
   const plainFill = async (quiet: boolean) => {
@@ -292,7 +337,11 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
     ? '이 공고는 이 화면 안에 열리지 않아 채울 페이지가 없습니다.'
     : extension === null
       ? NEEDS_EXTENSION
-      : entries.length === 0
+      : more !== undefined && !sitesReady
+        ? `${SOURCE_NAMES}가 아닌 사이트는 확장 프로그램 ${SITES_EXTENSION_VERSION}부터 채울 수 있습니다. 아래에서 새 버전으로 바꿔 주세요.`
+        : more !== undefined && access.allowed !== true
+          ? `이 사이트(${moreName})는 아직 자동입력을 허용하지 않았습니다. 위의 허용 버튼을 눌러 주세요.`
+          : entries.length === 0
         ? '저장된 인적사항이 없어 채울 내용이 없습니다.'
         : filling === 'agent'
           ? 'AI가 채용 사이트 페이지를 채우는 중입니다. 끝날 때까지 그 페이지는 그대로 두세요.'
@@ -338,18 +387,31 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
 
           {embedded ? (
             <>
-              <p id="frame-note" className="border-b border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
-                아래는 {site}의 공고 페이지입니다. 지원서 작성과 제출은 이 페이지에서 직접 합니다. 페이지가
-                나오지 않으면 다시 불러오기를, 로그인이 되지 않거나 눌러도 반응이 없는 버튼이 있으면 새 탭에서
-                열기를 누르세요.
-                {autoReady &&
-                  ` 새 탭이나 새 창에 열린 ${SOURCE_NAMES} 페이지의 지원서도 이 화면을 열어 둔 동안 같이 채워집니다.`}
-              </p>
+              {more === undefined ? (
+                <p id="frame-note" className="border-b border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
+                  아래는 {site}의 공고 페이지입니다. 지원서 작성과 제출은 이 페이지에서 직접 합니다. 페이지가
+                  나오지 않으면 다시 불러오기를, 로그인이 되지 않거나 눌러도 반응이 없는 버튼이 있으면 새 탭에서
+                  열기를 누르세요.
+                  {autoReady &&
+                    ` 새 탭이나 새 창에 열린 ${SOURCE_NAMES} 페이지의 지원서도 이 화면을 열어 둔 동안 같이 채워집니다.`}
+                </p>
+              ) : (
+                <p id="frame-note" className="border-b border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
+                  아래는 {moreName}의 페이지입니다. 지원서 작성과 제출은 이 페이지에서 직접 합니다.{' '}
+                  <b className="font-medium text-stone-800">
+                    아래가 비어 있거나 연결을 거부했다고 나오면, 이 사이트가 다른 사이트 안에 열리는 것을 막아 둔
+                    것입니다. 그때는 새 탭에서 열기를 누르세요.
+                  </b>
+                  {reachable &&
+                    autoReady &&
+                    ' 새 탭이나 새 창에 연 이 사이트의 지원서도 이 화면을 열어 둔 동안 같이 채워집니다.'}
+                </p>
+              )}
               <iframe
                 // 다시 불러오기를 누르면 앞의 페이지를 남기지 않고 새로 연다.
                 key={reloads}
                 id="posting-frame"
-                title={`${site ?? '채용 사이트'} 공고 페이지: ${posting.title}`}
+                title={`${site ?? moreName ?? '채용 사이트'} 공고 페이지: ${posting.title}`}
                 src={posting.url}
                 sandbox={FRAME_ALLOWS}
                 referrerPolicy="no-referrer"
@@ -359,8 +421,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
           ) : (
             <div id="frame-none" className="px-6 py-12 text-center text-sm text-stone-600">
               <p>
-                이 공고는 {SOURCE_NAMES}의 공고가 아니어서 이 화면 안에서 열 수 있는지 확인하지 못했습니다.
-                예시 공고는 가상의 공고라 공고 페이지가 없습니다.
+                이 공고의 주소는 이 화면 안에 열 수 없습니다. https로 시작하지 않는 주소이거나, 예시 공고처럼
+                실제로는 없는 주소입니다.
               </p>
               <p className="mt-2">
                 <Link to={answersPath(posting.url)} className="font-medium text-stone-900 underline">
@@ -380,39 +442,73 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
           noticeIsWarning={result?.done === false}
           onAutofill={() => void fillNow(agentOn)}
           lead={
-            embedded &&
-            autoReady && (
-              <div id="auto-fill-box" className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
-                <label className="flex items-start gap-2 font-medium text-stone-900">
-                  <input
-                    type="checkbox"
-                    id="auto-fill"
-                    checked={auto}
-                    onChange={(event) => {
-                      setAuto(event.target.checked)
-                      void saveAutoFill(event.target.checked)
-                    }}
-                    className="mt-1"
-                  />
-                  지원서 칸이 보이면 알아서 채우기
-                </label>
-                <p id="auto-fill-state" className="mt-1 text-xs text-stone-600">
-                  {!auto
-                    ? '꺼져 있습니다. 아래의 자동입력을 눌러야 채웁니다.'
-                    : entries.length === 0
-                      ? '저장된 인적사항이 없어 채울 내용이 없습니다. 내 정보를 먼저 적어 주세요.'
-                      : `켜져 있습니다. 왼쪽 페이지나 다른 탭·창에 열린 ${SOURCE_NAMES} 페이지에 지원서 칸이 보이면, 누르지 않아도 바로 채웁니다. 채우는 동안 이 화면은 닫지 말고 열어 두세요.`}
-                </p>
-                {auto && aiPaused && (
-                  <p id="auto-ai-paused" className="mt-1 text-xs text-amber-900">
-                    {aiPaused === 'limit'
-                      ? `AI가 스스로 채우기를 ${MAX_AUTO_AI_RUNS}번 해서 멈췄습니다.`
-                      : 'AI가 채우다가 문제가 생겨 스스로 채우기를 멈췄습니다.'}{' '}
-                    새로 보이는 칸은 이름이 같은 것만 채웁니다. 자동입력을 누르면 AI가 다시 채웁니다.
+            <>
+              {more !== undefined && sitesReady && access.allowed !== null && (
+                <div
+                  id="site-access"
+                  className={`mt-4 rounded-md border p-3 text-sm ${access.allowed ? 'border-stone-200 bg-stone-50' : 'border-amber-300 bg-amber-50'}`}
+                >
+                  {access.allowed ? (
+                    <p className="text-xs text-stone-600">
+                      <b className="font-medium text-stone-900">{moreName}</b>에서 자동입력을 쓰도록 허용되어 있습니다.
+                      브라우저의 확장 프로그램 설정(사이트 액세스)에서 언제든 거둘 수 있습니다.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="font-medium text-stone-900">이 사이트는 아직 자동입력을 허용하지 않았습니다</p>
+                      <p className="mt-1 text-xs text-stone-700">
+                        확장 프로그램은 {SOURCE_NAMES}에만 처음부터 닿습니다. <b className="font-medium">{moreName}</b>
+                        의 칸을 채우려면 한 번 허용해 주세요. 누르면 브라우저가 허용할지 묻습니다.
+                      </p>
+                      <button type="button" id="allow-site" onClick={() => void askAccess()} className={`mt-3 ${buttonClass.primary}`}>
+                        이 사이트에서 자동입력 허용
+                      </button>
+                      {access.asked && (
+                        <p id="allow-problem" role="alert" className="mt-2 text-xs text-amber-900">
+                          {access.asked === 'denied'
+                            ? '허용하지 않았습니다. 다시 누르면 브라우저가 다시 묻습니다.'
+                            : '브라우저의 답을 받지 못했습니다. 이 화면을 새로고침한 뒤 다시 눌러 보세요.'}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {embedded && autoReady && (
+                <div id="auto-fill-box" className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm">
+                  <label className="flex items-start gap-2 font-medium text-stone-900">
+                    <input
+                      type="checkbox"
+                      id="auto-fill"
+                      checked={auto}
+                      onChange={(event) => {
+                        setAuto(event.target.checked)
+                        void saveAutoFill(event.target.checked)
+                      }}
+                      className="mt-1"
+                    />
+                    지원서 칸이 보이면 알아서 채우기
+                  </label>
+                  <p id="auto-fill-state" className="mt-1 text-xs text-stone-600">
+                    {!auto
+                      ? '꺼져 있습니다. 아래의 자동입력을 눌러야 채웁니다.'
+                      : entries.length === 0
+                        ? '저장된 인적사항이 없어 채울 내용이 없습니다. 내 정보를 먼저 적어 주세요.'
+                        : !reachable
+                          ? '켜져 있습니다. 이 사이트를 허용하면, 지원서 칸이 보일 때 누르지 않아도 바로 채웁니다.'
+                          : `켜져 있습니다. 왼쪽 페이지나 다른 탭·창에 열린 ${more === undefined ? SOURCE_NAMES : `${moreName}, ${SOURCE_NAMES}`} 페이지에 지원서 칸이 보이면, 누르지 않아도 바로 채웁니다. 채우는 동안 이 화면은 닫지 말고 열어 두세요.`}
                   </p>
-                )}
-              </div>
-            )
+                  {auto && aiPaused && (
+                    <p id="auto-ai-paused" className="mt-1 text-xs text-amber-900">
+                      {aiPaused === 'limit'
+                        ? `AI가 스스로 채우기를 ${MAX_AUTO_AI_RUNS}번 해서 멈췄습니다.`
+                        : 'AI가 채우다가 문제가 생겨 스스로 채우기를 멈췄습니다.'}{' '}
+                      새로 보이는 칸은 이름이 같은 것만 채웁니다. 자동입력을 누르면 AI가 다시 채웁니다.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
           }
         >
           {embedded && extension === null && <ExtensionInstall />}
@@ -435,7 +531,7 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 onPlainFill={() => void fillNow(false)}
                 plainBlocked={blocked !== null}
               />
-              {!autoReady && <ExtensionInstall update />}
+              {(!autoReady || (more !== undefined && !sitesReady)) && <ExtensionInstall update />}
             </>
           )}
         </ProfilePanel>

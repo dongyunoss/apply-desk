@@ -41,7 +41,7 @@ export default function AnswerSheet({ posting, profile, overrides, autofilled, t
       </div>
       {!isClosed(posting.deadline, today) && (
         <p className="mt-2 text-xs text-stone-500">
-          {canEmbed(posting.url)
+          {canEmbed(posting.url, location.origin)
             ? '지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 이 앱 안에서 열리고, 거기서 지원서 칸이 보이면 저장된 인적사항이 알아서 채워집니다(자동입력 확장 프로그램을 한 번 설치해야 합니다). 제출은 내용을 확인한 뒤 직접 합니다.'
             : '지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 새 탭으로 열립니다. 지원서 작성과 제출은 그 사이트에서 직접 합니다.'}
         </p>
@@ -50,7 +50,7 @@ export default function AnswerSheet({ posting, profile, overrides, autofilled, t
       {posting.fields.length === 0 ? (
         <div className="mt-4">
           <EmptyState>
-            {canEmbed(posting.url)
+            {canEmbed(posting.url, location.origin)
               ? '이 공고는 앱 안에서 미리 채워 볼 양식 항목 정보가 없습니다. 위의 지원하기를 누르면 채용 사이트의 지원서에 저장된 인적사항이 알아서 채워집니다.'
               : '이 공고는 앱 안에서 미리 채워 볼 양식 항목 정보가 없습니다.'}
           </EmptyState>

@@ -12,6 +12,9 @@ const REQUESTS = {
   'fill-request': { result: 'fill-result', toExtension: (message) => ({ kind: 'fill', entries: message.entries }) },
   // AI 자동입력: 양식을 읽거나, 칸을 채우고 버튼을 누른다
   'agent-request': { result: 'agent-result', toExtension: (message) => ({ kind: 'agent', command: message.command }) },
+  // 사람인, 잡코리아, 링커리어가 아닌 사이트: 허용받았는지 묻기, 허용을 청하기(브라우저가 사용자에게 묻는다)
+  'site-request': { result: 'site-result', toExtension: (message) => ({ kind: 'site', origin: message.origin }) },
+  'allow-request': { result: 'allow-result', toExtension: (message) => ({ kind: 'allow-site', origin: message.origin }) },
 }
 
 window.addEventListener('message', (event) => {
@@ -35,7 +38,9 @@ window.addEventListener('message', (event) => {
   }
 })
 
-// 채용 사이트 페이지에 적는 칸이 새로 보였다는 알림을 화면에 전한다. 화면은 이것을 듣고 누르지 않아도 채우기 시작한다.
+// 채용 사이트 페이지에 적는 칸이 새로 보였다는 알림(page-changed)과, 허용해 준 사이트가 바뀌었다는 알림(access-changed)을
+// 화면에 전한다. 화면은 앞의 것을 듣고 누르지 않아도 채우기 시작한다.
+const NOTICES = ['page-changed', 'access-changed']
 chrome.runtime.onMessage.addListener((message) => {
-  if (message && message.kind === 'page-changed') window.postMessage({ applyDesk: 'page-changed' }, location.origin)
+  if (message && NOTICES.includes(message.kind)) window.postMessage({ applyDesk: message.kind }, location.origin)
 })

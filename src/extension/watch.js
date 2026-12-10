@@ -1,8 +1,12 @@
-// apply-desk 자동입력 확장 프로그램이 사람인, 잡코리아, 링커리어 페이지에 넣는 스크립트.
+// apply-desk 자동입력 확장 프로그램이 사람인, 잡코리아, 링커리어와 사용자가 허용해 준 사이트의 페이지에 넣는 스크립트.
 //
 // 페이지에 적는 칸이 새로 보이면 확장 프로그램에 "양식이 바뀌었다"는 것만 알린다. 페이지의 내용은 읽어 보내지 않는다.
 // 그러면 열려 있는 apply-desk의 지원하기 화면이 그 페이지를 채운다. 그 화면이 열려 있지 않으면 아무 일도 일어나지 않는다.
 ;(() => {
+  // 한 페이지에 두 번 붙지 않는다. 허용받은 직후에는 이미 열려 있는 페이지에도 붙이기 때문이다.
+  if (self.applyDeskWatching) return
+  self.applyDeskWatching = true
+
   const FIELDS =
     'input:not([type=hidden]):not([type=password]):not([type=file]):not([type=checkbox]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]), textarea, select'
   const MAX_FIELDS = 300

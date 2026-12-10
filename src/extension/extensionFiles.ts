@@ -7,7 +7,7 @@ import bridge from './bridge.js?raw'
 import watch from './watch.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.2.0'
+export const EXTENSION_VERSION = '1.3.0'
 
 /** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
 export const AGENT_EXTENSION_VERSION = '1.1.0'
@@ -17,6 +17,11 @@ export const AGENT_EXTENSION_VERSION = '1.1.0'
  * 이 버전부터 채용 사이트 페이지에 칸이 새로 보였다고 알려 주고, 다른 탭이나 창에 열린 채용 사이트 페이지도 채운다.
  */
 export const AUTO_EXTENSION_VERSION = '1.2.0'
+
+/**
+ * 사람인, 잡코리아, 링커리어가 아닌 사이트도 사용자가 허용하면 채울 수 있는 가장 낮은 확장 프로그램 버전.
+ */
+export const SITES_EXTENSION_VERSION = '1.3.0'
 
 /** 설치된 확장 프로그램의 버전이 needed 이상인지 본다. */
 export function versionAtLeast(installed: string, needed: string): boolean {
@@ -44,7 +49,8 @@ function appPattern(appUrl: string): string {
 /**
  * 자동입력 확장 프로그램의 파일들을 만든다. appUrl은 이 앱이 열려 있는 주소(끝이 /인 폴더 주소)다.
  *
- * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서만 동작한다.
+ * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서 동작한다.
+ * 다른 https 사이트는 사용자가 하나씩 허용해야 닿는다(optional_host_permissions). 설치만으로는 닿지 않는다.
  * 채용 사이트 페이지에는 적는 칸이 새로 보였는지만 알리는 watch.js가 붙는다.
  * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를, AI 자동입력이 양식을 읽고 만지는 코드는
  * agentOnPage를 글자 그대로 담는다.
@@ -56,9 +62,11 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     manifest_version: 3,
     name: 'apply-desk 자동입력',
     version: EXTENSION_VERSION,
-    description: `apply-desk의 지원하기 화면을 열어 둔 동안, ${SOURCE_NAMES} 페이지에 지원서 칸이 보이면 내 정보를 채웁니다.`,
+    description: `apply-desk의 지원하기 화면을 열어 둔 동안, ${SOURCE_NAMES}와 내가 허용한 사이트의 페이지에 지원서 칸이 보이면 내 정보를 채웁니다.`,
     permissions: ['scripting'],
     host_permissions: [app, ...sites],
+    // 다른 사이트는 지원하기 화면에서 그 사이트를 열 때 브라우저가 묻고, 허용한 사이트에만 닿는다.
+    optional_host_permissions: ['https://*/*'],
     background: { service_worker: 'background.js' },
     content_scripts: [
       // 첫째는 앱 화면에 붙는 bridge.js여야 한다. background.js가 이 순서로 앱의 주소 규칙을 읽는다.
