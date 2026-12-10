@@ -6,12 +6,13 @@ import Page from '../components/Page.tsx'
 import { savePostings } from '../db.ts'
 import { buildExamplePostings } from '../domain/examplePostings.ts'
 import AutoSearch from './AutoSearch.tsx'
+import LinkOpen from './LinkOpen.tsx'
 
 export default function ImportPage() {
   return (
     <Page
       title="공고 가져오기"
-      description="분야를 적고 공고 찾기를 누르면 사람인, 잡코리아, 링커리어에서 인턴 공고를 지금 모아 저장합니다."
+      description="분야를 적고 공고 찾기를 누르면 사람인, 잡코리아, 링커리어에서 인턴 공고를 지금 모아 저장합니다. 가진 링크를 직접 넣어 열 수도 있습니다."
       action={
         <Link to="/" className={buttonClass.secondary}>
           목록으로
@@ -20,6 +21,7 @@ export default function ImportPage() {
     >
       <div className="space-y-8">
         <AutoSearch />
+        <LinkOpen />
         <Examples />
       </div>
     </Page>

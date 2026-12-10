@@ -26,6 +26,7 @@ import { runFormAgent } from '../formAgent.ts'
 import { answersPath } from '../paths.ts'
 import AgentBox from './AgentBox.tsx'
 import ExtensionInstall from './ExtensionInstall.tsx'
+import LinkOpen from './LinkOpen.tsx'
 import ProfilePanel from './ProfilePanel.tsx'
 
 /**
@@ -319,7 +320,7 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 <h2 className="truncate text-sm font-semibold">{posting.title}</h2>
                 <p className="truncate text-xs text-stone-500">
                   {posting.company}
-                  {site && ` · ${site}`}
+                  {site && site !== posting.company && ` · ${site}`}
                 </p>
               </div>
             </div>
@@ -332,6 +333,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
               새 탭에서 열기
             </a>
           </div>
+          {/* 주소 줄. 다른 공고나 지원서 화면의 링크를 직접 넣어 이 화면에서 연다. */}
+          <LinkOpen compact />
 
           {embedded ? (
             <>
@@ -363,7 +366,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 <Link to={answersPath(posting.url)} className="font-medium text-stone-900 underline">
                   지원서 채우기
                 </Link>
-                에서 양식을 채우거나, 위의 새 탭에서 열기를 누르세요.
+                에서 양식을 채우거나, 위의 새 탭에서 열기를 누르세요. 새 탭에 연 그 사이트의 지원서는 오른쪽{' '}
+                <b className="font-medium">채용 사이트에서 바로 채우기</b>의 즐겨찾기 버튼으로 채웁니다.
               </p>
             </div>
           )}

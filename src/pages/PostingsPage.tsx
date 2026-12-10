@@ -9,6 +9,7 @@ import { db, deletePosting, type SavedPosting } from '../db.ts'
 import { daysUntil, isClosed, sortByDeadline } from '../domain/deadline.ts'
 import { sourceName } from '../domain/sources.ts'
 import { answersPath } from '../paths.ts'
+import LinkOpen from './LinkOpen.tsx'
 
 export default function PostingsPage() {
   const postings = useLiveQuery(() => db.postings.toArray())
@@ -24,17 +25,20 @@ export default function PostingsPage() {
         </Link>
       }
     >
-      {postings === undefined ? null : postings.length === 0 ? (
-        <EmptyState>
-          아직 저장된 공고가 없습니다. 공고 가져오기에서 예시 공고로 써 볼 수 있습니다.
-        </EmptyState>
-      ) : (
-        <ul className="space-y-3">
-          {sortByDeadline(postings, today).map((posting) => (
-            <PostingItem key={posting.url} posting={posting} today={today} />
-          ))}
-        </ul>
-      )}
+      <div className="space-y-6">
+        <LinkOpen />
+        {postings === undefined ? null : postings.length === 0 ? (
+          <EmptyState>
+            아직 저장된 공고가 없습니다. 공고 가져오기에서 예시 공고로 써 볼 수 있습니다.
+          </EmptyState>
+        ) : (
+          <ul className="space-y-3">
+            {sortByDeadline(postings, today).map((posting) => (
+              <PostingItem key={posting.url} posting={posting} today={today} />
+            ))}
+          </ul>
+        )}
+      </div>
     </Page>
   )
 }
@@ -61,7 +65,7 @@ function PostingItem({ posting, today }: { posting: SavedPosting; today: Date })
         <p className="mt-1 text-sm text-stone-500">
           {posting.deadline === null ? '마감일 없음' : `${posting.deadline} 마감`}
           {posting.fields.length > 0 && ` · 양식 ${posting.fields.length}항목`}
-          {source && ` · ${source}`}
+          {source && source !== posting.company && ` · ${source}`}
         </p>
       </div>
       <div className="flex w-full justify-end gap-2 sm:w-auto">

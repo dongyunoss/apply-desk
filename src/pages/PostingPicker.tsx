@@ -65,7 +65,7 @@ export default function PostingPicker({ postings, selectedUrl, foundUrls, today,
                   <span className="block truncate text-xs text-stone-500">
                     {posting.company}
                     {posting.fields.length > 0 && ` · 양식 ${posting.fields.length}항목`}
-                    {source && ` · ${source}`}
+                    {source && source !== posting.company && ` · ${source}`}
                   </span>
                 </span>
               </button>
