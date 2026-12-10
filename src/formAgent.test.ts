@@ -553,3 +553,145 @@ describe('runFormAgent: 답을 흘려받기 (확장 프로그램의 배경 스�
     expect(calls).toHaveLength(1)
   })
 })
+
+describe('runFormAgent: Claude 앱처럼 채우기', () => {
+  /** Claude에게 보여 줄 자료. 모두 가상의 값이다. */
+  const materials = {
+    profile: profile.map((item) => ({ name: item.label, value: item.value })),
+    references: [{ name: '전에 쓴 지원서.docx', text: '성명 | 김가상 (KIM GASANG)\n최종학교 | 가상대학교 경영학과' }],
+  }
+  const SMART_FORM = `
+    <form>
+      <table>
+        <tr><th>영문 이름</th><td><input id="english"></td></tr>
+        <tr><th>휴대폰 (- 없이)</th><td><input id="phone" maxlength="11"></td></tr>
+        <tr><th>최종 학교</th><td><input id="school" value="먼저 적어 둔 학교"></td></tr>
+        <tr><th>출생 연도</th><td><select id="year"><option>선택</option><option>2000년</option><option>2001년</option></select></td></tr>
+        <tr><th>생년월일</th><td><input type="date" id="birth"></td></tr>
+        <tr><th>출생 월</th><td>
+          <button type="button" id="open">월 선택</button>
+          <input type="hidden" id="month">
+          <ul id="months" hidden><li><a href="#">6월</a></li><li><a href="#">7월</a></li></ul>
+        </td></tr>
+      </table>
+    </form>
+  `
+  /** 처음 보낸 글의 <채울 양식>에서 이름으로 칸의 id를 찾는다. */
+  const smartFields = (body: Record<string, any>) => {
+    const prompt: string = body.messages[0].content
+    const snapshot = JSON.parse(prompt.split('<채울 양식>\n')[1].split('\n</채울 양식>')[0])
+    return {
+      id: (label: string): string => snapshot.fields.find((field: { label: string }) => field.label === label).id,
+      opener: (label: string): string => snapshot.openers.find((opener: { text: string }) => opener.text === label).id,
+    }
+  }
+  /** 손에 건넨 이번 일에만 쓰는 글까지 적어 두는 가짜 페이지 */
+  const smartPages = () => {
+    const { pages } = pagesOn(SMART_FORM)
+    const extras: Array<Record<string, string> | undefined> = []
+    const act: AgentPages['act'] = async (steps, extra) => {
+      extras.push(extra)
+      return readResults([await agentOnPage({ kind: 'act', steps, values: { ...values, ...extra }, settleMs: 0 })], steps.length)
+    }
+    return { pages: { look: pages.look, act }, extras }
+  }
+
+  it('내 정보의 내용과 참고 파일의 글을 보내고, 글을 쓰는 도구를 쓰게 한다', async () => {
+    const { pages } = smartPages()
+    const { fetch, calls } = fakeFetch(reply([text('넣을 칸이 없습니다.')]))
+
+    await run(fetch, pages, { materials })
+
+    const { body, raw } = calls[0]
+    expect(body.system).toContain('사용자가 준 자료로 채웁니다')
+    expect(body.thinking).toEqual({ type: 'adaptive' })
+    expect(body.output_config).toBeUndefined()
+    expect(body.tools.map((tool: { name: string }) => tool.name)).toEqual(['write_fields', 'click', 'pick_option', 'look_again'])
+    for (const value of ['김가상', '010-1234-5678', 'gasang@example.com', 'KIM GASANG', '가상대학교', '전에 쓴 지원서.docx']) {
+      expect(raw).toContain(value)
+    }
+    expect(body.messages[0].content).toContain('<내 정보>')
+    expect(body.messages[0].content).toContain('영문 이름')
+  })
+
+  it('Claude가 쓴 글이 칸에 그대로 들어가고, 고르는 칸과 날짜 칸도 채우며, 이미 적힌 칸은 두고 한 일을 알린다', async () => {
+    const { pages } = smartPages()
+    const events: AgentEvent[] = []
+    const { fetch, calls } = fakeFetch(
+      (body) => {
+        const { id } = smartFields(body)
+        return reply([
+          call('t1', 'write_fields', {
+            fills: [
+              { field: id('영문 이름'), text: 'KIM GASANG' },
+              { field: id('휴대폰 (- 없이)'), text: '01012345678' },
+              { field: id('최종 학교'), text: '가상대학교' },
+              { field: id('출생 연도'), text: '2001년' },
+              { field: id('생년월일'), text: '2001-07-09' },
+            ],
+          }),
+        ])
+      },
+      (body) => reply([call('t2', 'click', { target: smartFields(body).opener('월 선택') })]),
+      (body) => reply([call('t3', 'pick_option', { opener: smartFields(body).opener('월 선택'), text: '7월' })]),
+      reply([text('채웠습니다.')]),
+    )
+
+    const outcome = await run(fetch, pages, { materials, onProgress: (event: AgentEvent) => events.push(event) })
+
+    expect(input('english').value).toBe('KIM GASANG')
+    expect(input('phone').value).toBe('01012345678')
+    expect(input('school').value).toBe('먼저 적어 둔 학교')
+    expect((document.getElementById('year') as HTMLSelectElement).value).toBe('2001년')
+    expect(input('birth').value).toBe('2001-07-09')
+    expect(input('month').value).toBe('7월')
+    // 넣은 칸의 이름으로 알린다.
+    expect(outcome.filled).toEqual(['영문 이름', '휴대폰 (- 없이)', '출생 연도', '생년월일', '월 선택'])
+    expect(events.filter((event) => event.kind === 'wrote').map((event) => event.field)).toEqual(outcome.filled)
+    expect(events).toContainEqual({ kind: 'skipped', item: 'Claude가 쓴 글', field: '최종 학교', reason: 'already-filled' })
+    // Claude에게 돌려준 결과에는 됐는지와 안 된 이유만 있다.
+    expect(JSON.parse(toolResults(calls[1].body)[0].content).map((one: { ok: boolean }) => one.ok)).toEqual([true, true, false, true, true])
+  })
+
+  it('글자 수 제한을 넘는 글과 선택지에 없는 글은 넣지 않고 까닭을 돌려준다', async () => {
+    const { pages } = smartPages()
+    const { fetch, calls } = fakeFetch(
+      (body) => {
+        const { id } = smartFields(body)
+        return reply([
+          call('t1', 'write_fields', {
+            fills: [
+              { field: id('휴대폰 (- 없이)'), text: '010-1234-5678' },
+              { field: id('출생 연도'), text: '1999년' },
+            ],
+          }),
+        ])
+      },
+      reply([text('넣지 못했습니다.')]),
+    )
+
+    const outcome = await run(fetch, pages, { materials })
+
+    expect(input('phone').value).toBe('')
+    expect(outcome.filled).toEqual([])
+    expect(JSON.parse(toolResults(calls[1].body)[0].content)).toEqual([
+      { field: expect.any(String), ok: false, reason: 'too-long' },
+      { field: expect.any(String), ok: false, reason: 'no-matching-option' },
+    ])
+  })
+
+  it('자료를 주지 않으면 글을 쓰는 도구는 없고, 불러도 하지 않는다', async () => {
+    const { pages, extras } = smartPages()
+    const { fetch, calls } = fakeFetch(
+      (body) => reply([call('t1', 'write_fields', { fills: [{ field: fieldsIn(body).id('영문 이름'), text: 'KIM GASANG' }] })]),
+      reply([text('끝.')]),
+    )
+
+    await run(fetch, pages)
+
+    expect(input('english').value).toBe('')
+    expect(extras).toEqual([])
+    expect(toolResults(calls[1].body)[0].is_error).toBe(true)
+    expect(calls[0].raw).not.toContain('김가상')
+  })
+})

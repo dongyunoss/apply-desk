@@ -10,7 +10,7 @@ import popup from './popup.js?raw'
 import watch from './watch.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.5.0'
+export const EXTENSION_VERSION = '1.6.0'
 
 /** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
 export const AGENT_EXTENSION_VERSION = '1.1.0'
@@ -38,6 +38,13 @@ export const POPUP_EXTENSION_VERSION = '1.4.0'
  * 스스로 Claude에게 그 탭의 양식을 보여 주고 칸을 채운다. 그러려고 Claude API 키의 사본을 확장 프로그램 안에 넣어 둔다.
  */
 export const ICON_AI_EXTENSION_VERSION = '1.5.0'
+
+/**
+ * 아이콘을 눌러 채울 때 "Claude 앱처럼 채우기"를 할 수 있는 가장 낮은 확장 프로그램 버전. 이 버전부터 확장 프로그램이
+ * 내 정보의 내용과 참고 파일(양식 파일에 올려 둔 파일)의 글을 Claude에게 보여 주고 칸에 들어갈 글을 쓰게 한다.
+ * 그러려고 참고 파일의 글의 사본을 확장 프로그램 안에 넣어 둔다.
+ */
+export const SMART_EXTENSION_VERSION = '1.6.0'
 
 /** 확장 프로그램이 AI 자동입력을 할 때 요청을 보내는 곳(Claude API)의 주소 규칙 */
 export const CLAUDE_API_PATTERN = 'https://api.anthropic.com/*'

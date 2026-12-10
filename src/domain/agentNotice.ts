@@ -8,6 +8,8 @@ export type AgentProgress =
   | { kind: 'looking' }
   /** 칸에 항목을 넣음. field는 칸의 이름이다. */
   | { kind: 'filled'; item: string; field: string }
+  /** 칸에 Claude가 쓴 글을 넣음("Claude 앱처럼 채우기") */
+  | { kind: 'wrote'; field: string }
   /** 칸에 항목을 넣지 못함 */
   | { kind: 'skipped'; item: string; field: string; reason: string }
   /** 선택지를 펼치는 버튼이나 칸을 누름 */
@@ -43,6 +45,8 @@ export function agentLogLine(event: AgentProgress): string {
       return '양식을 다시 읽었습니다.'
     case 'filled':
       return `${event.item} 항목을 ${named(event.field, '이름 없는')} 칸에 넣었습니다.`
+    case 'wrote':
+      return `${named(event.field, '이름 없는')} 칸을 채웠습니다.`
     case 'skipped':
       return `${event.item} 항목은 ${named(event.field, '이름 없는')} 칸에 넣지 못했습니다 (${REASONS[event.reason] ?? event.reason}).`
     case 'clicked':

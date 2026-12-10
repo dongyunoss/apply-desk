@@ -8,6 +8,9 @@
 // apply-desk에 Claude API 키를 넣어 두었으면 배경 스크립트가 AI 자동입력으로 채운다. Claude가 양식을 읽고 칸을 고르는 동안
 // 이 창은 한 일을 한 줄씩 보여 준다. 채우는 일은 배경 스크립트가 하므로 이 창을 닫아도 끝까지 채운다.
 // 이 창은 Claude API 키를 읽지 않는다.
+//
+// Claude 앱처럼 채우기(Claude가 내 정보의 내용과 참고 파일을 읽고 칸에 들어갈 글을 직접 쓰는 방식)를 켜고 끄는 표시가 있다.
+// 처음에는 켜져 있다. 켜져 있으면 내 정보의 내용과 참고 파일의 글이 Claude로 가고, 끄면 항목 이름만 간다.
 ;(() => {
   const $ = (id) => document.getElementById(id)
   /** apply-desk 앱의 주소. manifest.json의 homepage_url에 적혀 있다. */
@@ -25,6 +28,17 @@
     'Claude에게는 양식의 생김새와 내 정보의 항목 이름만 가고, 내용은 가지 않습니다. ' +
     '이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다. AI가 채울 때마다 내 Claude API 사용료가 듭니다.'
 
+  const HOW_SMART = (count) =>
+    'Claude 앱처럼 채우기가 켜져 있습니다. Claude가 내 정보의 내용과 ' +
+    (count > 0 ? `참고 파일 ${count}개(apply-desk의 양식 파일에 올려 둔 것)를` : '(참고 파일은 없습니다. apply-desk의 양식 파일에 전에 쓴 지원서나 이력서를 올려 두면 같이 읽습니다)') +
+    ' 읽고 이 페이지의 칸에 들어갈 글을 직접 씁니다. 이때 양식의 생김새와 내 정보의 내용, 참고 파일의 글이 Claude로 갑니다. ' +
+    '위의 표시를 끄면 양식의 생김새와 항목 이름만 갑니다. ' +
+    '이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다. AI가 채울 때마다 내 Claude API 사용료가 듭니다. Claude가 쓴 글은 틀릴 수 있으니 꼭 읽어 보세요.'
+
+  /** Claude 앱처럼 채우기가 켜져 있는지. 끈 적이 없으면 켜진 것이다. */
+  let smart = true
+  /** 넣어 둔 참고 파일의 개수 */
+  let references = 0
   /** 채울 탭 */
   let tabId = null
   /** 페이지 안에 들어 있는 다른 사이트들("https://사이트"). 허용해야 그 안의 칸을 채울 수 있다. */
@@ -51,7 +65,8 @@
   const showMode = (aiOn) => {
     $('fill').textContent = aiOn ? 'AI로 다시 채우기' : '이 페이지 다시 채우기'
     $('plain').hidden = !aiOn
-    $('how').textContent = aiOn ? HOW_AI : HOW_PLAIN
+    $('smart-row').hidden = !aiOn
+    $('how').textContent = !aiOn ? HOW_PLAIN : smart ? HOW_SMART(references) : HOW_AI
   }
 
   /** 진행 상황을 비운다. */
@@ -82,6 +97,7 @@
     $('empty').hidden = false
     $('fill').hidden = true
     $('plain').hidden = true
+    $('smart-row').hidden = true
     $('stop').hidden = true
     $('frames').hidden = true
     $('profile').hidden = true
@@ -214,6 +230,13 @@
       .then(render, (error) => render({ ok: false, error: reason(error) }))
   }
 
+  // 켜고 끈 것은 이 확장 프로그램 안에만 적어 둔다. 다음에 AI로 채울 때부터 따른다.
+  $('smart').addEventListener('change', () => {
+    smart = $('smart').checked
+    void chrome.storage.local.set({ smart }).catch(() => {})
+    $('how').textContent = smart ? HOW_SMART(references) : HOW_AI
+  })
+
   $('fill').addEventListener('click', () => void fill('again'))
   $('plain').addEventListener('click', () => void fill('plain'))
   $('edit').addEventListener('click', openApp)
@@ -263,7 +286,10 @@
   })
 
   const start = async () => {
-    const stored = await chrome.storage.local.get('profile')
+    const stored = await chrome.storage.local.get(['profile', 'smart', 'references'])
+    smart = stored.smart !== false
+    references = stored.references && Array.isArray(stored.references.references) ? stored.references.references.length : 0
+    $('smart').checked = smart
     const entries = stored.profile && Array.isArray(stored.profile.entries) ? stored.profile.entries : []
     if (entries.length === 0) {
       showEmpty()

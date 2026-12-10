@@ -2,7 +2,7 @@
 //
 // 웹 페이지는 확장 프로그램에 직접 말을 걸 수 없다. 그래서 이 스크립트가 화면과 확장 프로그램 사이에서
 // 자동입력 요청과 그 결과, 그리고 채용 사이트 페이지의 양식이 바뀌었다는 알림만 전해 준다.
-// 화면이 보낸 내 정보의 사본과 Claude API 키의 사본도 확장 프로그램에 전한다. 넣어 두는 것은 배경 스크립트가 하고,
+// 화면이 보낸 내 정보의 사본, Claude API 키의 사본, 참고 파일의 글의 사본도 확장 프로그램에 전한다. 넣어 두는 것은 배경 스크립트가 하고,
 // 이 스크립트는 아무것도 저장하지 않는다.
 
 // 화면이 확장 프로그램이 설치되어 있는지 알 수 있게 표시를 남긴다.
@@ -24,6 +24,11 @@ const REQUESTS = {
   },
   // 아이콘을 눌러 채울 때 AI 자동입력을 할 수 있도록, 화면에 넣어 둔 Claude API 키를 사본으로 넣어 두기(빈 글이면 지우기)
   'key-request': { result: 'key-result', toExtension: (message) => ({ kind: 'key', apiKey: message.apiKey }) },
+  // 아이콘을 눌러 Claude 앱처럼 채울 때 참고하도록, 양식 파일에 올려 둔 파일들의 글을 사본으로 넣어 두기(비어 있으면 지우기)
+  'references-request': {
+    result: 'references-result',
+    toExtension: (message) => ({ kind: 'references', references: message.references }),
+  },
 }
 
 window.addEventListener('message', (event) => {

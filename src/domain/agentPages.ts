@@ -8,8 +8,11 @@ import type { PageSnapshot, PageStep, StepResult } from './pageAgent.ts'
 export interface AgentPages {
   /** 지금 열려 있는 페이지들의 양식을 읽는다. 칸이나 버튼이 하나도 없는 페이지는 뺀다. */
   look(): Promise<PageSnapshot[]>
-  /** 차례로 일을 하고, 일마다 결과를 돌려준다. */
-  act(steps: PageStep[]): Promise<StepResult[]>
+  /**
+   * 차례로 일을 하고, 일마다 결과를 돌려준다.
+   * extra는 이번 일에만 쓰는 이름별 글이다("Claude 앱처럼 채우기"에서 Claude가 쓴 글). 내 정보의 내용에 더해 쓴다.
+   */
+  act(steps: PageStep[], extra?: Record<string, string>): Promise<StepResult[]>
 }
 
 /** AI 자동입력을 끝내지 못한 이유. message는 사용자에게 그대로 보여 주는 문장이다. */

@@ -149,6 +149,20 @@
         color: #78716c;
         font-size: 12px;
       }
+      #smart-row {
+        display: flex;
+        gap: 6px;
+        align-items: flex-start;
+        margin: 10px 0 0;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      #smart-row[hidden] {
+        display: none;
+      }
+      #smart {
+        margin: 2px 0 0;
+      }
     </style>
   </head>
   <body>
@@ -173,6 +187,10 @@
 
     <button type="button" id="fill" hidden>이 페이지 다시 채우기</button>
     <button type="button" id="plain" class="plain" hidden>AI 없이 이름이 같은 칸만 채우기</button>
+    <label id="smart-row" hidden>
+      <input type="checkbox" id="smart" checked />
+      Claude 앱처럼 채우기 (내 정보의 내용과 참고 파일을 Claude에게 보여 주기)
+    </label>
 
     <section id="profile" hidden>
       <h2>

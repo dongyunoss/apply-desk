@@ -200,7 +200,7 @@ describe('extensionFiles: 화면과 주고받는 말', () => {
     expect(popup).toContain("message.kind === 'popup-result'")
     expect(popup).toContain("message.kind === 'popup-progress'")
     expect(popup).toContain("kind: 'popup-stop', tabId")
-    expect(popup).toContain("chrome.storage.local.get('profile')")
+    expect(popup).toContain("chrome.storage.local.get(['profile', 'smart', 'references'])")
     expect(background).toContain("const PROFILE_KEY = 'profile'")
   })
 
@@ -1191,6 +1191,45 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       expect(injections).toEqual([])
     })
 
+    it('처음에는 Claude 앱처럼 채운다. 내 정보의 내용과 넣어 둔 참고 파일의 글을 Claude에게 보여 줄 자료로 건넨다', async () => {
+      const { ask, runs, local, finished } = await ready()
+      // 가상의 지원서다.
+      const references = [{ name: '전에 쓴 지원서.docx', text: '성명 | 김가상 (KIM GASANG)' }]
+      expect(await ask({ kind: 'references', references }, app)).toEqual({ ok: true, saved: 1 })
+      expect(local.references).toMatchObject({ references })
+      await ask(fill(3, 'open'), popup)
+      await finished()
+      expect((runs[0] as unknown as { materials: unknown }).materials).toEqual({
+        profile: [{ name: '성명', value: '김가상' }],
+        references,
+      })
+    })
+
+    it('아이콘 창에서 Claude 앱처럼 채우기를 껐으면 자료를 건네지 않는다. 항목 이름만 Claude에게 간다', async () => {
+      const { ask, runs, local, finished } = await ready()
+      await ask({ kind: 'references', references: [{ name: 'a.docx', text: '글' }] }, app)
+      local.smart = false
+      await ask(fill(3, 'open'), popup)
+      await finished()
+      expect('materials' in runs[0]).toBe(false)
+    })
+
+    it('참고 파일의 사본은 앱 화면이 보낸 것만, 정해 둔 크기 안에서만 넣어 두고, 비어 있으면 지운다', async () => {
+      const { ask, local } = await ready()
+      const one = { name: 'a.docx', text: '글' }
+      const fromSite = { tab: { id: 3 }, frameId: 0, url: `${SITE}/careers/apply` }
+      expect(await ask({ kind: 'references', references: [one] }, fromSite)).toBeUndefined()
+      expect(await ask({ kind: 'references', references: [one] }, popup)).toBeUndefined()
+      expect(await ask({ kind: 'references', references: Array.from({ length: 6 }, () => one) }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(await ask({ kind: 'references', references: [{ name: 'a.docx', text: '글'.repeat(60001) }] }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(await ask({ kind: 'references', references: [{ name: 'a.docx' }] }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(local.references).toBeUndefined()
+      await ask({ kind: 'references', references: [one] }, app)
+      expect(local.references).toMatchObject({ references: [one] })
+      expect(await ask({ kind: 'references', references: [] }, app)).toEqual({ ok: true, saved: 0 })
+      expect(local.references).toBeUndefined()
+    })
+
     it('Claude가 탭을 읽고 만지는 손은 아이콘을 누른 그 탭에만 닿는다', async () => {
       const { ask, runs, commands, finished } = await ready()
       await ask(fill(3), popup)
@@ -1381,8 +1420,16 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
    * 아이콘 창을 가짜 chrome으로 연다. saved는 넣어 둔 내 정보, tab은 지금 보고 있는 탭,
    * answers는 채워 달라는 청에 배경 스크립트가 차례로 돌려줄 답, allow는 브라우저의 허용 창에서 고를 답이다.
    */
-  const open = async (options: { saved?: typeof entries; tab?: { id: number } | null; answers?: unknown[]; allow?: boolean }) => {
-    const { saved = entries, tab = { id: 5 }, answers = [], allow = true } = options
+  const open = async (options: {
+    saved?: typeof entries
+    tab?: { id: number } | null
+    answers?: unknown[]
+    allow?: boolean
+    smart?: boolean
+    references?: number
+  }) => {
+    const { saved = entries, tab = { id: 5 }, answers = [], allow = true, smart, references = 0 } = options
+    const stored: unknown[] = []
     document.body.innerHTML = file('popup.html').split('<body>')[1].split('<script')[0]
     const sent: unknown[] = []
     const opened: string[] = []
@@ -1398,7 +1445,18 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
         },
         onMessage: { addListener: (listener: Heard) => (heard = listener) },
       },
-      storage: { local: { get: async () => (saved.length > 0 ? { profile: { entries: saved, savedAt: 1 } } : {}) } },
+      storage: {
+        local: {
+          get: async () => ({
+            ...(saved.length > 0 ? { profile: { entries: saved, savedAt: 1 } } : {}),
+            ...(smart === undefined ? {} : { smart }),
+            ...(references > 0
+              ? { references: { references: Array.from({ length: references }, (_, index) => ({ name: `${index}.docx`, text: '글' })) } }
+              : {}),
+          }),
+          set: async (items: unknown) => void stored.push(items),
+        },
+      },
       tabs: {
         query: async () => (tab === null ? [] : [tab]),
         create: ({ url }: { url: string }) => void opened.push(url),
@@ -1413,7 +1471,7 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
     }
     new Function('chrome', 'window', file('popup.js'))(chrome, { close: () => void closed++ })
     await vi.waitFor(() => expect(text('status')).not.toContain('불러오는 중'))
-    return { sent, opened, requested, tell: (message: unknown) => heard(message), closed: () => closed }
+    return { sent, opened, requested, stored, tell: (message: unknown) => heard(message), closed: () => closed }
   }
   const element = (id: string) => document.getElementById(id) as HTMLElement
   const text = (id: string) => element(id).textContent ?? ''
@@ -1562,8 +1620,36 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
       // 한 일은 그대로 남겨 둔다.
       expect(lines()).toHaveLength(2)
       expect(text('fill')).toBe('AI로 다시 채우기')
+      // 처음에는 Claude 앱처럼 채우기가 켜져 있고, 무엇이 Claude로 가는지 알려 준다.
+      expect(shown('smart-row')).toBe(true)
+      expect((element('smart') as HTMLInputElement).checked).toBe(true)
+      expect(text('how')).toContain('Claude 앱처럼 채우기가 켜져 있습니다')
+      expect(text('how')).toContain('내 정보의 내용, 참고 파일의 글이 Claude로 갑니다')
+    })
+
+    it('Claude 앱처럼 채우기를 끄면 그렇게 적어 두고, 항목 이름만 간다고 알려 준다', async () => {
+      const { stored } = await open({ answers: [{ ...none, aiOn: true }] })
+      const box = element('smart') as HTMLInputElement
+      box.checked = false
+      box.dispatchEvent(new Event('change'))
+      expect(stored).toEqual([{ smart: false }])
       expect(text('how')).toContain('AI 자동입력이 켜져 있습니다')
       expect(text('how')).toContain('내용은 가지 않습니다')
+    })
+
+    it('끈 채로 열면 표시가 꺼져 있고, 넣어 둔 참고 파일의 개수를 켰을 때 알려 준다', async () => {
+      await open({ answers: [{ ...none, aiOn: true }], smart: false, references: 2 })
+      const box = element('smart') as HTMLInputElement
+      expect(box.checked).toBe(false)
+      expect(text('how')).toContain('AI 자동입력이 켜져 있습니다')
+      box.checked = true
+      box.dispatchEvent(new Event('change'))
+      expect(text('how')).toContain('참고 파일 2개')
+    })
+
+    it('AI 자동입력이 꺼져 있으면 Claude 앱처럼 채우기 표시를 보여 주지 않는다', async () => {
+      await open({ answers: [done] })
+      expect(shown('smart-row')).toBe(false)
     })
 
     it('한 일의 글은 글자로만 넣는다', async () => {

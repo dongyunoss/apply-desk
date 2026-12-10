@@ -142,6 +142,22 @@ export async function saveKeyCopy(apiKey: string): Promise<boolean> {
   return saved(await ask('key', { apiKey }, TIMEOUT_MS))
 }
 
+/** 확장 프로그램에 넣어 두는 참고 파일 하나 */
+export interface ReferenceCopy {
+  name: string
+  text: string
+}
+
+/**
+ * 양식 파일에 올려 둔 파일들의 글을 확장 프로그램 안에 참고 파일의 사본으로 넣어 둔다(확장 프로그램 1.6.0부터).
+ * 아이콘을 눌러 채울 때 "Claude 앱처럼 채우기"가 켜져 있으면, 확장 프로그램이 내 정보의 내용과 이 글을
+ * Claude에게 보여 주고 칸에 들어갈 글을 쓰게 한다. 사본은 이 브라우저의 확장 프로그램 저장소에만 있고,
+ * 그 방식으로 채울 때 Claude API로만 간다. 비어 있으면 넣어 둔 것을 지운다.
+ */
+export async function saveReferencesCopy(references: ReferenceCopy[]): Promise<boolean> {
+  return saved(await ask('references', { references }, TIMEOUT_MS))
+}
+
 const saved = (answer: unknown): boolean =>
   typeof answer === 'object' && answer !== null && (answer as { ok?: unknown }).ok === true
 
@@ -195,9 +211,10 @@ export function embeddedPages(values: Record<string, string>): AgentPages {
     // 검색창과 댓글 칸뿐인 공고 페이지는 양식으로 보지 않는다. 다른 탭에 열어 둔 공고까지 Claude에게 보여 줄 까닭이 없다.
     look: async () =>
       readSnapshots(await frames({ kind: 'look', secrets: Object.values(values) }, TIMEOUT_MS)).filter(isFormPage),
-    act: async (steps) => {
+    act: async (steps, extra) => {
       const presses = steps.filter((step) => step.do !== 'fill').length
-      return readResults(await frames({ kind: 'act', steps, values }, TIMEOUT_MS + presses * PRESS_MS), steps.length)
+      const all = extra ? { ...values, ...extra } : values
+      return readResults(await frames({ kind: 'act', steps, values: all }, TIMEOUT_MS + presses * PRESS_MS), steps.length)
     },
   }
 }

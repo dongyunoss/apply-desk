@@ -3,7 +3,15 @@ import { z } from 'zod'
 import { explainClaudeError, type ErrorWords } from './claudeErrors.ts'
 import type { AgentProgress } from './domain/agentNotice.ts'
 import { AgentError, type AgentPages } from './domain/agentPages.ts'
-import { AGENT_SYSTEM_PROMPT, buildAgentPrompt, describePages, type AgentItem } from './domain/agentPrompt.ts'
+import {
+  AGENT_SYSTEM_PROMPT,
+  SMART_AGENT_PROMPT,
+  buildAgentPrompt,
+  buildSmartAgentPrompt,
+  describePages,
+  type AgentItem,
+  type AgentMaterials,
+} from './domain/agentPrompt.ts'
 import { VALUE_PARTS, type PageSnapshot, type PageStep, type StepResult } from './domain/pageAgent.ts'
 
 /** AI 자동입력에 쓰는 Claude 모델 */
@@ -25,6 +33,12 @@ export interface AgentRequest {
   items: AgentItem[]
   /** 채용 사이트 페이지를 보고 만지는 손. 항목의 내용은 이 안에서만 쓰인다. */
   pages: AgentPages
+  /**
+   * 있으면 "Claude 앱처럼 채우기"다. 내 정보의 내용과 참고 파일의 글을 Claude에게 보여 주고,
+   * Claude가 칸마다 들어갈 글을 직접 쓴다. 이때는 내 정보의 내용과 참고 파일의 글이 Claude API로 간다.
+   * 사용자가 켰을 때만 넣는다. 없으면 항목 이름만 보내는 방식이다.
+   */
+  materials?: AgentMaterials
   /** 사용자가 중단을 누르면 멈춘다. */
   signal?: AbortSignal
   onProgress?: (event: AgentEvent) => void
@@ -61,7 +75,7 @@ const PART_GUIDE =
 const part = { type: 'string', enum: [...VALUE_PARTS], description: PART_GUIDE }
 
 /** Claude가 쓰는 도구. 어느 도구도 칸에 넣을 글을 받지 않는다. 항목의 이름만 받는다. */
-const TOOLS: Anthropic.Tool[] = [
+const PLAIN_TOOLS: Anthropic.Tool[] = [
   {
     name: 'fill_fields',
     description:
@@ -120,12 +134,59 @@ const TOOLS: Anthropic.Tool[] = [
   },
 ]
 
+/** "Claude 앱처럼 채우기"에서 쓰는 도구. Claude가 칸에 넣을 글을 직접 쓴다. */
+const SMART_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'write_fields',
+    description:
+      '양식의 칸에 글을 넣는다. 여러 칸을 한 번에 넣을 수 있다. text는 그 칸에 그대로 들어갈 글이다. ' +
+      'select와 radio 칸은 options에 있는 선택지의 글을 그대로 적으면 그 선택지가 골라진다. ' +
+      'date 칸은 1999-03-05, month 칸은 1999-03 모양으로 적는다. ' +
+      '이미 내용이 있는 칸은 넣지 않고 already-filled로 실패한다. 결과에는 칸마다 됐는지와 안 된 이유만 있다.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        fills: {
+          type: 'array',
+          description: '넣을 칸들',
+          items: {
+            type: 'object',
+            properties: {
+              field: { type: 'string', description: '칸의 id' },
+              text: { type: 'string', description: '칸에 넣을 글' },
+            },
+            required: ['field', 'text'],
+          },
+        },
+      },
+      required: ['fills'],
+    },
+  },
+  PLAIN_TOOLS[1],
+  {
+    name: 'pick_option',
+    description: 'click으로 펼친 선택지 가운데 text와 맞는 것을 누른다. text에는 펼쳐진 선택지(choices)의 글을 그대로 적는다.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        opener: { type: 'string', description: '선택지를 펼칠 때 click에 넣었던 id' },
+        text: { type: 'string', description: '고를 선택지의 글' },
+      },
+      required: ['opener', 'text'],
+    },
+  },
+  PLAIN_TOOLS[3],
+]
+
 const id = z.string().min(1).max(40)
 const itemName = z.string().min(1).max(200)
 const valuePart = z.enum(VALUE_PARTS)
 const fillInput = z.object({ fills: z.array(z.object({ field: id, item: itemName, part: valuePart })).min(1).max(100) })
 const clickInput = z.object({ target: id })
 const pickInput = z.object({ opener: id, item: itemName, part: valuePart })
+const written = z.string().min(1).max(8000)
+const writeInput = z.object({ fills: z.array(z.object({ field: id, text: written })).min(1).max(100) })
+const pickTextInput = z.object({ opener: id, text: written })
 
 /**
  * 채용 사이트 페이지의 양식을 Claude가 보고, 내 정보 항목을 알맞은 칸에 넣게 한다.
@@ -159,7 +220,12 @@ async function converse(request: AgentRequest, Client: typeof Anthropic): Promis
     dangerouslyAllowBrowser: true,
     fetch: request.fetch,
   })
-  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: buildAgentPrompt(request.items, pages) }]
+  const messages: Anthropic.MessageParam[] = [
+    {
+      role: 'user',
+      content: request.materials ? buildSmartAgentPrompt(request.materials, pages) : buildAgentPrompt(request.items, pages),
+    },
+  ]
 
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
     request.onProgress?.({ kind: 'thinking', turn })
@@ -200,20 +266,23 @@ async function ask(
   request: AgentRequest,
   messages: Anthropic.MessageParam[],
 ): Promise<Anthropic.Message> {
+  const smart = request.materials !== undefined
   const body = {
     model: AGENT_MODEL,
     max_tokens: 16000,
-    system: AGENT_SYSTEM_PROMPT,
-    output_config: { effort: 'medium' as const },
+    system: smart ? SMART_AGENT_PROMPT : AGENT_SYSTEM_PROMPT,
+    // 글을 직접 쓰는 방식에서는 자료를 읽고 칸마다 무엇을 적을지 따져 보게 한다.
+    ...(smart ? { thinking: { type: 'adaptive' as const } } : { output_config: { effort: 'medium' as const } }),
     messages,
   }
   const options = { signal: request.signal }
-  if (!request.stream) return client.messages.create({ ...body, tools: TOOLS }, options)
+  const offered = smart ? SMART_TOOLS : PLAIN_TOOLS
+  if (!request.stream) return client.messages.create({ ...body, tools: offered }, options)
 
   // 흘려받을 때는 도구에 넣을 값도 만들어지는 대로 오게 한다. 그 값이 온전한 JSON이 아니면 SDK가 오류를 내는데,
   // 그때만 같은 것을 한 번 더 묻는다. API가 알려 준 오류(키가 맞지 않음, 요청이 많음, 중단)는 다시 묻지 않는다.
   // 온전한 JSON이지만 정해 둔 모양이 아닌 값은 Hands.use가 걸러 Claude에게 돌려준다.
-  const tools = TOOLS.map((tool) => ({ ...tool, eager_input_streaming: true }))
+  const tools = offered.map((tool) => ({ ...tool, eager_input_streaming: true }))
   for (let attempt = 1; ; attempt++) {
     try {
       return await client.messages.stream({ ...body, tools }, options).finalMessage()
@@ -230,6 +299,8 @@ class Hands {
   private readonly names = new Map<string, string>()
   private readonly done = new Set<string>()
   private steps = 0
+  /** Claude가 쓴 글에 붙이는 번호. 글은 이 이름으로 페이지에 건넨다. */
+  private texts = 0
 
   constructor(request: AgentRequest) {
     this.request = request
@@ -277,6 +348,49 @@ class Hands {
       }
     }
 
+    if (name === 'write_fields' && this.request.materials) {
+      const parsed = writeInput.safeParse(input)
+      if (!parsed.success) return invalid(input)
+      const { fills } = parsed.data
+      // 페이지의 손은 항목 이름으로 내용을 찾아 넣는다. Claude가 쓴 글을 이번 일에만 쓰는 이름으로 건넨다.
+      const extra: Record<string, string> = {}
+      const steps: PageStep[] = fills.map((fill) => {
+        const item = this.textName()
+        extra[item] = fill.text
+        return { do: 'fill', id: fill.field, item, part: 'whole' }
+      })
+      const results = await this.act(steps, extra)
+      fills.forEach((fill, index) => {
+        const result = results[index]
+        const field = this.names.get(fill.field) ?? ''
+        if (result.ok) {
+          this.done.add(field === '' ? WRITTEN : field)
+          this.request.onProgress?.({ kind: 'wrote', field })
+        } else {
+          this.request.onProgress?.({ kind: 'skipped', item: WRITTEN, field, reason: result.reason })
+        }
+      })
+      return {
+        content: JSON.stringify(fills.map((fill, index) => ({ field: fill.field, ...outcomeOf(results[index]) }))),
+      }
+    }
+
+    if (name === 'pick_option' && this.request.materials) {
+      const parsed = pickTextInput.safeParse(input)
+      if (!parsed.success) return invalid(input)
+      const { opener, text } = parsed.data
+      const item = this.textName()
+      const [result] = await this.act([{ do: 'pick', id: opener, item, part: 'whole' }], { [item]: text })
+      const field = this.names.get(opener) ?? ''
+      if (result.ok) {
+        this.done.add(field === '' ? WRITTEN : field)
+        this.request.onProgress?.({ kind: 'wrote', field })
+      } else {
+        this.request.onProgress?.({ kind: 'skipped', item: WRITTEN, field, reason: result.reason })
+      }
+      return { content: JSON.stringify(outcomeOf(result)) }
+    }
+
     if (name === 'click') {
       const parsed = clickInput.safeParse(input)
       if (!parsed.success) return invalid(input)
@@ -304,12 +418,18 @@ class Hands {
     return { content: `unknown tool: ${name}`, is_error: true }
   }
 
-  private async act(steps: PageStep[]): Promise<StepResult[]> {
+  private textName(): string {
+    this.texts += 1
+    // 내 정보의 항목 이름은 앞뒤 빈칸을 떼어 두므로, 빈칸으로 시작하는 이름은 겹치지 않는다.
+    return ` ai ${this.texts}`
+  }
+
+  private async act(steps: PageStep[], extra?: Record<string, string>): Promise<StepResult[]> {
     this.stopIfAborted()
     // 정해 둔 개수를 넘는 일은 페이지에 시키지 않는다.
     const allowed = steps.slice(0, Math.max(0, MAX_STEPS - this.steps))
     this.steps += allowed.length
-    const results = allowed.length > 0 ? await this.request.pages.act(allowed) : []
+    const results = allowed.length > 0 ? await this.request.pages.act(allowed, extra) : []
     return steps.map((_, index) => results[index] ?? { ok: false, reason: 'step-limit-reached' })
   }
 
@@ -317,6 +437,9 @@ class Hands {
     if (this.request.signal?.aborted) throw new AgentError(ERROR_WORDS.stopped)
   }
 }
+
+/** Claude가 쓴 글을 넣은 칸에 이름이 없을 때, 그리고 넣지 못했을 때 항목 이름 자리에 쓰는 말 */
+const WRITTEN = 'Claude가 쓴 글'
 
 /** Claude에게 돌려줄 결과. 됐는지와 안 된 이유만 남긴다. */
 function outcomeOf(result: StepResult): { ok: true } | { ok: false; reason: string } {

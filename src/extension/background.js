@@ -8,8 +8,10 @@
 //    채울 내용은 apply-desk 화면이 열릴 때마다 이 확장 프로그램 안에 넣어 두는 내 정보의 사본이다(chrome.storage.local).
 //    사본은 이 브라우저 안에만 있고 어디로도 보내지 않는다. 확장 프로그램을 지우면 같이 지워진다.
 //    apply-desk에 Claude API 키를 넣어 두었으면 그 키의 사본도 같이 넣어 두고, 이름이 같은 칸만 채우는 대신
-//    Claude가 그 탭의 양식을 보고 알맞은 칸을 골라 채운다(AI 자동입력, runner.js). 이때 Claude API로 가는 것은
-//    양식의 생김새와 내 정보의 항목 이름뿐이고, 항목의 내용은 가지 않는다. 키는 Claude API로만 보낸다.
+//    Claude가 그 탭의 양식을 보고 알맞은 칸을 골라 채운다(AI 자동입력, runner.js). 키는 Claude API로만 보낸다.
+//    Claude 앱처럼 채우기가 켜져 있으면(처음 상태) Claude가 내 정보의 내용과 참고 파일(apply-desk의 양식 파일에 올려 둔 파일)의
+//    글을 읽고 칸에 들어갈 글을 직접 쓴다. 이때는 양식의 생김새와 함께 내 정보의 내용과 참고 파일의 글이 Claude API로 간다.
+//    아이콘 창에서 끄면 양식의 생김새와 내 정보의 항목 이름만 가고, 항목의 내용은 가지 않는다.
 //
 // 2. 지원하기 화면에서 채우기: apply-desk의 지원하기 화면이 요청하면, 채용 사이트 페이지에서
 //    빈 칸을 채우는 함수나 양식을 읽고 만지는 함수를 실행하고, 페이지(프레임)마다 한 일을 돌려준다.
@@ -85,6 +87,10 @@ const PROFILE_KEY = 'profile'
 const KEY_KEY = 'claude'
 /** 허용받은 뒤 이어서 채울 탭을 적어 두는 자리(chrome.storage.session)의 이름 */
 const PENDING_KEY = 'pending'
+/** 참고 파일의 글의 사본을 넣어 두는 자리(chrome.storage.local)의 이름 */
+const REFERENCES_KEY = 'references'
+/** Claude 앱처럼 채우기를 껐는지 적어 두는 자리(chrome.storage.local)의 이름. 아이콘 창이 적는다. 적힌 것이 없으면 켜진 것이다. */
+const SMART_KEY = 'smart'
 /** AI가 이미 본 칸을 탭별로 적어 두는 자리(chrome.storage.session)의 이름. 뒤에 탭 번호가 붙는다. */
 const SEEN_KEY = 'seen:'
 /** 허용을 청한 뒤 이 시간이 지나면 이어서 채우지 않는다. */
@@ -103,6 +109,9 @@ const MAX_LABEL = 200
 const MAX_VALUE = 50000
 /** 넣어 둘 Claude API 키의 길이 한도 */
 const MAX_KEY = 400
+/** 넣어 둘 참고 파일의 개수와, 파일 하나의 글자 수 한도 */
+const MAX_REFERENCES = 5
+const MAX_REFERENCE_TEXT = 60000
 /** AI 자동입력의 진행 상황을 적어 두는 줄 수의 한도 */
 const MAX_LOG = 60
 /** AI가 채우는 동안 배경 스크립트가 멈추지 않게 브라우저에 말을 거는 간격 */
@@ -154,6 +163,15 @@ const isAgentCopy = (agent) =>
   Object.entries(agent.values).every(
     ([name, value]) => name.length <= MAX_LABEL && typeof value === 'string' && value.length <= MAX_VALUE,
   )
+
+/** 사본으로 넣어 둘 수 있는 참고 파일인지 본다. */
+const isReference = (reference) =>
+  reference !== null &&
+  typeof reference === 'object' &&
+  typeof reference.name === 'string' &&
+  reference.name.length <= MAX_LABEL &&
+  typeof reference.text === 'string' &&
+  reference.text.length <= MAX_REFERENCE_TEXT
 
 const isStrings = (list) => Array.isArray(list) && list.length <= MAX_ENTRIES && list.every((text) => typeof text === 'string')
 
@@ -253,6 +271,21 @@ const storedKey = async () => {
   return key && typeof key.apiKey === 'string' ? key.apiKey : ''
 }
 
+/**
+ * Claude 앱처럼 채우기가 켜져 있으면, Claude에게 보여 줄 자료(내 정보의 항목 이름과 내용, 참고 파일의 글).
+ * 꺼져 있으면 null이고, 그때는 항목 이름만 Claude에게 간다. 아이콘 창에서 끄지 않았으면 켜진 것이다.
+ */
+const storedMaterials = async (copy) => {
+  const off = await chrome.storage.local.get(SMART_KEY)
+  if (off[SMART_KEY] === false) return null
+  const kept = (await chrome.storage.local.get(REFERENCES_KEY))[REFERENCES_KEY]
+  const references = kept && Array.isArray(kept.references) ? kept.references.filter(isReference) : []
+  return {
+    profile: copy.items.map((item) => ({ name: item.name, value: copy.values[item.name] ?? '' })),
+    references: references.map(({ name, text }) => ({ name, text })),
+  }
+}
+
 /** AI가 이 탭에서 이미 본 칸들 */
 const seenFields = async (tabId) => {
   const name = `${SEEN_KEY}${tabId}`
@@ -317,7 +350,7 @@ const runs = new Map()
  * 아이콘 창이 열려 있으면 진행 상황(popup-progress)과 결과(popup-result)를 전한다.
  * Claude가 끝내지 못했으면(키가 맞지 않음, 연결이 안 됨 등) 이름이 같은 빈 칸이라도 채운다.
  */
-const startAgent = (tabId, app, copy, apiKey) => {
+const startAgent = (tabId, app, copy, apiKey, materials) => {
   const run = { controller: new AbortController(), log: [] }
   runs.set(tabId, run)
   // 브라우저는 30초 동안 아무 일도 없으면 배경 스크립트를 멈춘다. 채우는 동안에는 깨어 있게 한다.
@@ -331,6 +364,8 @@ const startAgent = (tabId, app, copy, apiKey) => {
       items: copy.items,
       // 항목의 내용은 페이지에 넣을 때만 쓴다. Claude에게는 항목 이름만 간다.
       values: copy.values,
+      // Claude 앱처럼 채우기가 켜져 있을 때만 있다. 이때는 내 정보의 내용과 참고 파일의 글도 Claude에게 간다.
+      ...(materials ? { materials } : {}),
       frames,
       signal: run.controller.signal,
       onLine: (line) => {
@@ -414,7 +449,7 @@ const popupFill = async (tabId, mode) => {
       const blank = self.applyDeskRunner.fresh(looked, [])
       const fresh = mode === 'again' ? blank : self.applyDeskRunner.fresh(looked, await seenFields(tabId))
       if (fresh > 0) {
-        startAgent(tabId, app, copy, apiKey)
+        startAgent(tabId, app, copy, apiKey, await storedMaterials(copy))
         return { ok: true, running: true, log: [] }
       }
       seen = blank > 0
@@ -640,6 +675,27 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         : chrome.storage.local.set({ [KEY_KEY]: { apiKey, savedAt: Date.now() } })
     done.then(
       () => respond({ ok: true, saved: apiKey !== '' }),
+      (error) => respond(failure(error)),
+    )
+    return true
+  }
+
+  // 화면이 열릴 때와 양식 파일이 바뀔 때마다 보내는 참고 파일의 글의 사본. 아이콘을 눌러 Claude 앱처럼 채울 때 쓴다.
+  // 비어 있으면 넣어 둔 것을 지운다. 이 브라우저의 확장 프로그램 저장소에만 두고, 그렇게 채울 때 Claude API로만 보낸다.
+  if (message.kind === 'references') {
+    const references = message.references
+    if (!Array.isArray(references) || references.length > MAX_REFERENCES || !references.every(isReference)) {
+      respond({ ok: false, error: 'bad-request' })
+      return
+    }
+    const done =
+      references.length === 0
+        ? chrome.storage.local.remove(REFERENCES_KEY)
+        : chrome.storage.local.set({
+            [REFERENCES_KEY]: { references: references.map(({ name, text }) => ({ name, text })), savedAt: Date.now() },
+          })
+    done.then(
+      () => respond({ ok: true, saved: references.length }),
       (error) => respond(failure(error)),
     )
     return true
