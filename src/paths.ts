@@ -7,3 +7,8 @@ export function answersPath(postingUrl: string): string {
 export function applyPath(postingUrl: string): string {
   return `/apply?url=${encodeURIComponent(postingUrl)}`
 }
+
+/** 올려 둔 양식 파일 하나를 보면서 고치는 화면의 주소. */
+export function formFilePath(id: number): string {
+  return `/file?id=${id}`
+}

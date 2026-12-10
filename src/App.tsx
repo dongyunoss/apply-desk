@@ -2,6 +2,7 @@ import { HashRouter, Link, NavLink, Route, Routes, useLocation } from 'react-rou
 import Page, { EmptyState } from './components/Page.tsx'
 import AnswersPage from './pages/AnswersPage.tsx'
 import ApplyPage from './pages/ApplyPage.tsx'
+import FormFilePage from './pages/FormFilePage.tsx'
 import ImportPage from './pages/ImportPage.tsx'
 import PostingsPage from './pages/PostingsPage.tsx'
 import ProfilePage from './pages/ProfilePage.tsx'
@@ -21,10 +22,11 @@ export default function App() {
 function Layout() {
   // 지원서 채우기 화면은 양식과 인적사항을 좌우로 나란히 두므로 다른 화면보다 넓게 쓴다.
   // 지원하기 화면은 채용 사이트의 페이지를 안에 넣으므로 창의 너비를 다 쓴다.
-  const { pathname } = useLocation()
+  // 양식 파일을 열어 둔 화면도 문서와 인적사항을 좌우로 나란히 둔다.
+  const { pathname, search } = useLocation()
   const width = pathname.startsWith('/apply')
     ? 'max-w-none'
-    : pathname.startsWith('/answers')
+    : pathname.startsWith('/answers') || (pathname.startsWith('/file') && search.includes('id='))
       ? 'max-w-6xl'
       : 'max-w-3xl'
 
@@ -44,6 +46,7 @@ function Layout() {
           <Route path="/import" element={<ImportPage />} />
           <Route path="/answers" element={<AnswersPage />} />
           <Route path="/apply" element={<ApplyPage />} />
+          <Route path="/file" element={<FormFilePage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
@@ -54,7 +57,9 @@ function Layout() {
 
 function Tabs() {
   // 가져오기, 지원서 채우기, 지원하기 화면도 공고에 딸린 화면이므로 "공고" 탭을 켠 채로 둔다.
-  const onProfile = useLocation().pathname.startsWith('/profile')
+  const { pathname } = useLocation()
+  const onProfile = pathname.startsWith('/profile')
+  const onFile = pathname.startsWith('/file')
   const tabClass = (active: boolean) =>
     `rounded-md px-3 py-1.5 text-sm font-medium ${
       active ? 'bg-stone-900 text-white' : 'text-stone-600 hover:bg-stone-100'
@@ -62,8 +67,11 @@ function Tabs() {
 
   return (
     <nav className="flex gap-1">
-      <NavLink to="/" className={tabClass(!onProfile)}>
+      <NavLink to="/" className={tabClass(!onProfile && !onFile)}>
         공고
+      </NavLink>
+      <NavLink to="/file" className={tabClass(onFile)}>
+        양식 파일
       </NavLink>
       <NavLink to="/profile" className={tabClass(onProfile)}>
         내 정보

@@ -1,0 +1,476 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { buttonClass } from '../components/buttonClass.ts'
+import Page, { EmptyState } from '../components/Page.tsx'
+import { addFormFile, db, deleteFormFile, loadFormFileBytes, loadProfile, saveFormEdits, type FormFileRecord } from '../db.ts'
+import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
+import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from '../domain/formDoc.ts'
+import { filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
+import type { ProfileItem } from '../domain/profile.ts'
+import { FormFileError } from '../domain/zipFile.ts'
+import { formFilePath } from '../paths.ts'
+import ProfilePanel from './ProfilePanel.tsx'
+
+/** 앱에 들어 있는 예시 양식. 내용은 모두 가상의 것이다. */
+const SAMPLES = [
+  { file: 'samples/sample-form.docx', name: '입사지원서-예시.docx', label: 'Word 예시 (docx)' },
+  { file: 'samples/sample-form.hwpx', name: '입사지원서-예시.hwpx', label: '한글 예시 (hwpx)' },
+]
+
+const problemOf = (error: unknown) =>
+  error instanceof FormFileError ? error.message : '양식 파일을 읽다가 문제가 생겼습니다. 다른 파일로 다시 해 보세요.'
+
+/**
+ * 양식 파일 화면. 내려받아 적어 내는 입사지원서 양식(docx, hwpx)을 올리면, 화면에서 보면서 고치고
+ * 저장된 인적사항을 표의 빈 칸에 채운 뒤 다시 내려받는다.
+ *
+ * 올린 파일과 고친 내용은 이 브라우저(IndexedDB)에만 둔다. 어디로도 보내지 않는다.
+ */
+export default function FormFilePage() {
+  const [params] = useSearchParams()
+  const id = params.get('id')
+  const data = useLiveQuery(async () => ({ files: await db.files.toArray(), profile: await loadProfile() }), [])
+
+  if (data === undefined) return null
+  const record = id === null ? undefined : data.files.find((file) => String(file.id) === id)
+
+  if (id !== null) {
+    return (
+      <Page
+        title="양식 파일"
+        description="칸을 눌러 직접 고치거나, 자동입력으로 저장된 인적사항을 표의 빈 칸에 채운 뒤 내려받습니다."
+        action={
+          <Link to="/file" className={buttonClass.secondary}>
+            다른 파일
+          </Link>
+        }
+      >
+        {record === undefined ? (
+          <EmptyState>
+            <p>양식 파일을 찾을 수 없습니다. 지운 파일이거나 주소가 잘못되었습니다.</p>
+            <Link to="/file" className="mt-2 inline-block font-medium text-stone-900 underline">
+              양식 파일 목록으로 돌아가기
+            </Link>
+          </EmptyState>
+        ) : (
+          // 파일이 바뀌면 고치던 내용을 새로 읽도록 key를 준다.
+          <Editor key={record.id} record={record} profile={data.profile} />
+        )}
+      </Page>
+    )
+  }
+
+  return (
+    <Page
+      title="양식 파일"
+      description="내려받아 적어 내는 입사지원서 양식(docx, hwpx)을 올리면, 보면서 고치고 저장된 인적사항을 자동으로 채워 다시 내려받을 수 있습니다."
+    >
+      <div className="space-y-6">
+        <Upload profile={data.profile} />
+        <FileList files={data.files} />
+      </div>
+    </Page>
+  )
+}
+
+/** 양식 파일을 올리는 칸. 올리면 바로 내 정보를 채우고 편집 화면으로 넘어간다. */
+function Upload({ profile }: { profile: ProfileItem[] }) {
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false)
+  const navigate = useNavigate()
+
+  const take = async (name: string, bytes: Uint8Array<ArrayBuffer>) => {
+    const file = await openFormFile(name, bytes)
+    const { edits, filled } = fillDoc(file.blocks, buildAutofillEntries(profile), {})
+    const id = await addFormFile({ name, kind: file.kind, size: bytes.length, edits, filled }, bytes)
+    await navigate(formFilePath(id), { state: { uploaded: true } })
+  }
+
+  /** 읽는 동안 버튼을 막고, 읽지 못하면 까닭을 보여 준다. */
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true)
+    setProblem(null)
+    try {
+      await work()
+    } catch (error) {
+      setProblem(problemOf(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const takeFile = (chosen: File | undefined) => {
+    if (chosen === undefined) return
+    void run(async () => {
+      if (chosen.size > MAX_FORM_FILE_BYTES) throw new FormFileError('20MB보다 큰 파일은 올릴 수 없습니다.')
+      await take(chosen.name, new Uint8Array(await chosen.arrayBuffer()))
+    })
+  }
+
+  const pick = (event: ChangeEvent<HTMLInputElement>) => {
+    takeFile(event.target.files?.[0])
+    // 같은 파일을 다시 골라도 올라가게 비워 둔다.
+    event.target.value = ''
+  }
+
+  const drop = (event: DragEvent) => {
+    event.preventDefault()
+    setOver(false)
+    if (!busy) takeFile(event.dataTransfer.files[0])
+  }
+
+  const takeSample = (sample: (typeof SAMPLES)[number]) =>
+    run(async () => {
+      // 앱과 함께 놓인 예시 파일을 읽어 온다. 내 정보나 올린 파일을 보내는 것이 아니다.
+      const response = await fetch(new URL(sample.file, new URL('./', location.href)))
+      if (!response.ok) throw new FormFileError('예시 양식을 불러오지 못했습니다. 잠시 뒤에 다시 해 보세요.')
+      await take(sample.name, new Uint8Array(await response.arrayBuffer()))
+    })
+
+  return (
+    <section
+      id="form-upload"
+      onDragOver={(event) => {
+        event.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+      className={`rounded-lg border border-dashed p-6 text-center ${over ? 'border-stone-900 bg-stone-100' : 'border-stone-300 bg-white'}`}
+    >
+      <p className="font-medium">입사지원서 양식 파일 올리기</p>
+      <p className="mt-1 text-sm text-stone-600">
+        Word 파일(.docx)과 한글 파일(.hwpx)을 올릴 수 있습니다. 파일을 여기로 끌어다 놓아도 됩니다.
+      </p>
+      <label className={`mt-4 cursor-pointer ${buttonClass.primary} ${busy ? 'pointer-events-none bg-stone-300' : ''}`}>
+        {busy ? '읽는 중…' : '파일 고르기'}
+        <input id="form-file" type="file" accept={FORM_FILE_ACCEPT} onChange={pick} disabled={busy} className="sr-only" />
+      </label>
+      {problem && (
+        <p id="form-problem" role="alert" className="mx-auto mt-4 max-w-xl rounded-md bg-red-50 px-3 py-2 text-left text-sm text-red-800">
+          {problem}
+        </p>
+      )}
+      <p className="mt-4 text-xs text-stone-500">
+        옛 한글 파일(.hwp)은 한글에서 <b>파일 &gt; 다른 이름으로 저장하기</b>로 형식을 HWPX로 바꿔 저장한 뒤 올려 주세요. PDF와 엑셀
+        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장하고 어디로도 보내지 않습니다.
+      </p>
+      <p className="mt-3 text-sm text-stone-600">
+        양식이 없으면 예시로 써 볼 수 있습니다:{' '}
+        {SAMPLES.map((sample, index) => (
+          <span key={sample.file}>
+            {index > 0 && ' · '}
+            <button type="button" disabled={busy} onClick={() => void takeSample(sample)} className="font-medium text-stone-900 underline disabled:text-stone-400">
+              {sample.label}
+            </button>
+          </span>
+        ))}
+      </p>
+    </section>
+  )
+}
+
+const sizeText = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`)
+
+/** 올려 둔 양식 파일 목록. 최근에 올린 것이 위에 온다. */
+function FileList({ files }: { files: FormFileRecord[] }) {
+  if (files.length === 0) return null
+
+  const remove = (file: FormFileRecord) => {
+    if (window.confirm(`${file.name} 파일을 지울까요? 여기에 고친 내용도 같이 지워집니다.`)) void deleteFormFile(file.id)
+  }
+
+  return (
+    <section>
+      <h2 className="font-semibold">올려 둔 양식</h2>
+      <ul id="form-files" className="mt-3 space-y-3">
+        {[...files].reverse().map((file) => (
+          <li key={file.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-stone-200 bg-white p-4">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium break-all">{file.name}</p>
+              <p className="mt-1 text-sm text-stone-500">
+                {file.savedAt.slice(0, 10)} 올림 · {sizeText(file.size)} · 고친 칸 {Object.keys(file.edits).length}곳
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Link to={formFilePath(file.id)} className={buttonClass.secondary}>
+                열기
+              </Link>
+              <button type="button" onClick={() => remove(file)} className={buttonClass.secondary}>
+                삭제
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+interface Filling {
+  edits: DocEdits
+  filled: FillResult['filled']
+}
+
+/** 양식 파일 하나를 보면서 고치는 칸. 고친 내용은 바로 저장한다. */
+function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileItem[] }) {
+  const arrived = useLocation().state as { uploaded?: unknown } | null
+  const [file, setFile] = useState<FormFile | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [initial] = useState<Filling>(() => ({ edits: record.edits, filled: record.filled }))
+  const [filling, setFilling] = useState(initial)
+  // 방금 올린 파일이면 올리면서 채운 결과를 알린다.
+  const [notice, setNotice] = useState(() => (arrived?.uploaded === true ? fillDocNotice(record.filled) : null))
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      try {
+        const bytes = await loadFormFileBytes(record.id)
+        if (bytes === undefined) throw new FormFileError('저장해 둔 파일 내용을 찾을 수 없습니다. 파일을 다시 올려 주세요.')
+        const opened = await openFormFile(record.name, bytes)
+        if (live) setFile(opened)
+      } catch (error) {
+        if (live) setProblem(problemOf(error))
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [record.id, record.name])
+
+  // 입력하는 동안 화면이 저장을 기다리지 않도록, 화면에서 먼저 바꾸고 바로 저장한다.
+  useEffect(() => {
+    if (filling !== initial) void saveFormEdits(record.id, filling.edits, filling.filled)
+  }, [filling, initial, record.id])
+
+  const change = (para: DocPara, text: string) => {
+    setFilling((current) => {
+      const edits = { ...current.edits }
+      // 원래 글로 되돌리면 고친 것으로 치지 않는다.
+      if (text === para.text) delete edits[para.key]
+      else edits[para.key] = text
+      return { edits, filled: current.filled }
+    })
+  }
+
+  const saved = profile.filter((item) => item.value.trim() !== '')
+  const blocked = file === null ? '양식을 읽고 나면 누를 수 있습니다.' : saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : null
+
+  const autofill = () => {
+    if (file === null) return
+    // 앞서 채운 칸이 그대로 차 있는 항목은 다시 채우지 않는다. 같은 이름의 다른 칸에 또 들어가지 않게 하려는 것이다.
+    const standing = filling.filled.filter((one) => (filling.edits[one.key] ?? '').trim() !== '')
+    const entries = buildAutofillEntries(profile).filter((entry) => !standing.some((one) => one.label === entry.label))
+    const result = fillDoc(file.blocks, entries, filling.edits)
+    setFilling({ edits: result.edits, filled: [...standing, ...result.filled] })
+    setNotice(
+      result.filled.length === 0 && standing.length > 0
+        ? { done: false, text: '더 채울 칸을 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' }
+        : fillDocNotice(result.filled),
+    )
+  }
+
+  const reset = () => {
+    if (!window.confirm('고친 내용과 자동입력으로 채운 내용을 모두 지우고 올린 파일의 처음 상태로 되돌릴까요?')) return
+    setFilling({ edits: {}, filled: [] })
+    setNotice(null)
+  }
+
+  const download = async () => {
+    if (file === null) return
+    setSaving(true)
+    try {
+      const bytes = await file.save(filling.edits)
+      const url = URL.createObjectURL(new Blob([bytes], { type: formFileType(file.kind) }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filledName(record.name)
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      setNotice({ done: false, text: problemOf(error) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const changed = Object.keys(filling.edits).length
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-stone-200 bg-white p-4 lg:col-start-1">
+        {/* 좁은 화면에서는 버튼이 아랫줄로 내려가게, 이름 칸에 기본 너비를 준다. */}
+        <div className="min-w-0 flex-1 basis-64">
+          <p id="form-name" className="font-medium break-all">
+            {record.name}
+          </p>
+          <p id="form-changed" className="mt-1 text-sm text-stone-500">
+            {changed === 0 ? '아직 고친 칸이 없습니다.' : `고친 칸 ${changed}곳. 고친 내용은 이 브라우저에 바로 저장됩니다.`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={reset} disabled={changed === 0} className={buttonClass.secondary}>
+            처음 상태로
+          </button>
+          <button id="download-filled" type="button" onClick={() => void download()} disabled={file === null || saving} className={buttonClass.primary}>
+            {saving ? '만드는 중…' : '채운 파일 내려받기'}
+          </button>
+        </div>
+      </div>
+
+      <ProfilePanel
+        profile={profile}
+        blocked={blocked}
+        notice={notice?.text ?? null}
+        noticeIsWarning={notice?.done === false}
+        onAutofill={autofill}
+        siteAutofill={false}
+      >
+        <p className="mt-3 text-xs text-stone-500">
+          표에서 이름이 내 정보 항목과 같은 칸(성명, 연락처, E-mail 등)의 오른쪽이나 바로 아래 빈 칸에 채웁니다. 이미 글이 있는 칸은
+          건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
+        </p>
+      </ProfilePanel>
+
+      <div className="lg:col-start-1">
+        {problem ? (
+          <p id="form-problem" role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
+            {problem}
+          </p>
+        ) : file === null ? null : (
+          <>
+            <div id="form-doc" className="overflow-x-auto rounded-lg border border-stone-300 bg-white p-6 text-sm shadow-sm sm:p-8">
+              <Blocks blocks={file.blocks} filling={filling} onChange={change} top />
+            </div>
+            <p className="mt-3 text-xs text-stone-500">
+              화면에는 글과 표만 간단히 보여 줍니다. 글꼴, 그림, 쪽 모양은 보이지 않아도 내려받은 파일에는 원래대로 들어 있습니다.
+              초록색은 자동입력으로 채운 칸이고, 회색 글은 이 화면에서 고칠 수 없는 문단입니다. 내려받은 파일을 Word나 한글에서
+              열어 모양을 확인한 뒤 내세요.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+interface BlocksProps {
+  blocks: DocBlock[]
+  filling: Filling
+  onChange: (para: DocPara, text: string) => void
+  /** 표 밖의 문단이면 문단 사이를 띄운다. */
+  top?: boolean
+}
+
+/** 자동입력으로 채운 문단인지. 채운 뒤에 비운 문단은 치지 않는다. */
+const isFilled = (block: DocBlock, filling: Filling) =>
+  block.kind === 'para' && (filling.edits[block.key] ?? '').trim() !== '' && filling.filled.some((one) => one.key === block.key)
+
+function Blocks({ blocks, filling, onChange, top = false }: BlocksProps) {
+  return blocks.map((block, index) =>
+    block.kind === 'para' ? (
+      <Para
+        key={block.key}
+        para={block}
+        value={filling.edits[block.key] ?? block.text}
+        filled={isFilled(block, filling)}
+        top={top}
+        onChange={onChange}
+      />
+    ) : (
+      // 표에는 key로 쓸 이름이 없다. 문서의 모양은 바뀌지 않으므로 순서를 쓴다.
+      <TableView key={`table-${index}`} table={block} filling={filling} onChange={onChange} />
+    ),
+  )
+}
+
+function TableView({ table, filling, onChange }: { table: DocTable; filling: Filling; onChange: BlocksProps['onChange'] }) {
+  const total = table.widths.reduce((sum, width) => sum + width, 0)
+  return (
+    <table className="my-2 w-full table-fixed border-collapse">
+      {total > 0 && (
+        <colgroup>
+          {table.widths.map((width, index) => (
+            <col key={index} style={{ width: `${(width / total) * 100}%` }} />
+          ))}
+        </colgroup>
+      )}
+      <tbody>
+        {table.rows.map((row, index) => (
+          <tr key={index}>
+            {row.map((cell) => (
+              <td
+                key={cell.col}
+                rowSpan={cell.rowSpan}
+                colSpan={cell.colSpan}
+                style={cell.fill === null ? undefined : { backgroundColor: cell.fill }}
+                // 자동입력으로 채운 칸은 문단보다 칸이 높아도 칸 전체를 초록색으로 보여 준다.
+                className={`border border-stone-400 p-0 align-middle ${cell.blocks.some((block) => isFilled(block, filling)) ? 'bg-green-100' : ''}`}
+              >
+                <Blocks blocks={cell.blocks} filling={filling} onChange={onChange} />
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+/**
+ * 고칠 수 있는 칸에 글을 넣을 때와 읽을 때의 모양을 맞춘다.
+ * 브라우저는 글 끝의 줄바꿈 하나를 화면에 그리지 않는다. 그래서 끝이 줄바꿈이면 하나를 더 두고, 읽을 때 하나를 뗀다.
+ */
+const toScreen = (text: string) => (text.endsWith('\n') ? `${text}\n` : text)
+const fromScreen = (text: string) => (text.endsWith('\n') ? text.slice(0, -1) : text)
+
+interface ParaProps {
+  para: DocPara
+  value: string
+  filled: boolean
+  top: boolean
+  onChange: BlocksProps['onChange']
+}
+
+/** 문단 하나. 고칠 수 있는 문단은 눌러서 바로 고친다. 글자 모양은 넣을 수 없고 글만 고친다. */
+function Para({ para, value, filled, top, onChange }: ParaProps) {
+  const node = useRef<HTMLDivElement>(null)
+  // 글은 React가 그리지 않고 직접 넣는다. 입력하는 동안 다시 그리면 커서가 맨 앞으로 튀기 때문이다.
+  // 화면의 글이 값과 다를 때(자동입력, 되돌리기)만 바꿔 넣는다.
+  useLayoutEffect(() => {
+    const element = node.current
+    if (element !== null && fromScreen(element.textContent ?? '') !== value) element.textContent = toScreen(value)
+  }, [value])
+
+  const look = `min-h-[1.6em] px-1.5 py-1 break-words whitespace-pre-wrap ${top ? 'my-0.5' : ''} ${
+    para.align === 'center' ? 'text-center' : para.align === 'right' ? 'text-right' : ''
+  } ${para.bold ? 'font-semibold' : ''}`
+
+  if (!para.editable) {
+    return (
+      <div ref={node} data-key={para.key} title="이 문단은 이 화면에서 고칠 수 없습니다." className={`${look} text-stone-500`} />
+    )
+  }
+  return (
+    <div
+      ref={node}
+      data-key={para.key}
+      data-filled={filled ? 'true' : undefined}
+      role="textbox"
+      aria-multiline="true"
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      spellCheck={false}
+      onInput={(event) => onChange(para, fromScreen(event.currentTarget.textContent ?? ''))}
+      className={`${look} cursor-text rounded-sm outline-none hover:bg-amber-50 focus:bg-amber-50 focus:ring-2 focus:ring-stone-400 ${
+        filled ? 'bg-green-100' : ''
+      }`}
+    />
+  )
+}

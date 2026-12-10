@@ -1,14 +1,18 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  addFormFile,
   db,
   deleteApiKey,
+  deleteFormFile,
   deletePosting,
   loadAnswers,
   loadApiKey,
+  loadFormFileBytes,
   loadProfile,
   markAutofilled,
   saveApiKey,
+  saveFormEdits,
   saveProfile,
   savePostings,
   setOverride,
@@ -28,7 +32,14 @@ const posting = (n: number, title = `공고 ${n}`): Posting => ({
 const loadOverrides = async (url: string) => (await loadAnswers(url)).overrides
 
 beforeEach(async () => {
-  await Promise.all([db.postings.clear(), db.profile.clear(), db.answers.clear(), db.settings.clear()])
+  await Promise.all([
+    db.postings.clear(),
+    db.profile.clear(),
+    db.answers.clear(),
+    db.settings.clear(),
+    db.files.clear(),
+    db.fileData.clear(),
+  ])
 })
 
 describe('savePostings', () => {
@@ -151,5 +162,33 @@ describe('Claude API 키', () => {
 
     expect(await loadApiKey()).toBeUndefined()
     expect(await db.settings.count()).toBe(0)
+  })
+})
+
+describe('양식 파일', () => {
+  const bytes = (...values: number[]) => new Uint8Array(new ArrayBuffer(values.length)).map((_, at) => values[at])
+  const file = (name: string) => ({ name, kind: 'docx' as const, size: 3, edits: {}, filled: [] })
+
+  it('올린 파일의 내용과 고친 내용을 따로 저장한다', async () => {
+    const id = await addFormFile({ ...file('지원서.docx'), edits: { '0:1': '홍길동' }, filled: [{ label: '성명', key: '0:1' }] }, bytes(1, 2, 3))
+    expect(await db.files.get(id)).toMatchObject({ id, name: '지원서.docx', kind: 'docx', size: 3, edits: { '0:1': '홍길동' } })
+    expect(Date.parse((await db.files.get(id))!.savedAt)).not.toBeNaN()
+    expect([...(await loadFormFileBytes(id))!]).toEqual([1, 2, 3])
+
+    await saveFormEdits(id, { '0:1': '홍길동', '0:4': '직접 적음' }, [])
+    expect(await db.files.get(id)).toMatchObject({ name: '지원서.docx', edits: { '0:1': '홍길동', '0:4': '직접 적음' }, filled: [] })
+    expect([...(await loadFormFileBytes(id))!]).toEqual([1, 2, 3])
+  })
+
+  it('파일마다 번호가 따로 붙고, 지우면 그 파일의 것만 없어진다', async () => {
+    const first = await addFormFile(file('가.docx'), bytes(1))
+    const second = await addFormFile(file('나.docx'), bytes(2))
+    expect(second).not.toBe(first)
+
+    await deleteFormFile(first)
+    expect(await db.files.get(first)).toBeUndefined()
+    expect(await loadFormFileBytes(first)).toBeUndefined()
+    expect((await db.files.toArray()).map((one) => one.name)).toEqual(['나.docx'])
+    expect([...(await loadFormFileBytes(second))!]).toEqual([2])
   })
 })

@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
+import type { DocEdits, FillResult, FormKind } from './domain/formDoc.ts'
 import type { Posting } from './domain/posting.ts'
 import { DEFAULT_ITEMS, type ProfileItem } from './domain/profile.ts'
 
@@ -39,6 +40,28 @@ interface SettingRecord {
   value: string
 }
 
+/** 올린 양식 파일 하나. 파일의 내용은 크므로 따로(FormFileData) 둔다. */
+export interface FormFileRecord {
+  id: number
+  /** 올린 파일의 이름 */
+  name: string
+  kind: FormKind
+  /** 파일 크기(바이트) */
+  size: number
+  /** 고친 내용. 문단의 key → 새 글. 자동입력으로 채운 것도 여기에 든다. */
+  edits: DocEdits
+  /** 자동입력으로 채운 항목과 문단 */
+  filled: FillResult['filled']
+  /** 올린 시각(ISO 8601) */
+  savedAt: string
+}
+
+/** 올린 양식 파일의 원래 내용. 고친 내용은 내려받을 때 여기에 입혀 새 파일을 만든다. */
+interface FormFileData {
+  id: number
+  bytes: Uint8Array<ArrayBuffer>
+}
+
 /**
  * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 이 파일에는 밖으로 보내는 코드가 없다.
  * API 키는 Claude로 찾기(postingSearch.ts)와 AI 자동입력(formAgent.ts)이 Claude API를 부를 때만 쓴다.
@@ -48,6 +71,8 @@ export const db = new Dexie('apply-desk') as Dexie & {
   profile: EntityTable<ProfileRecord, 'id'>
   answers: EntityTable<AnswersRecord, 'url'>
   settings: EntityTable<SettingRecord, 'name'>
+  files: EntityTable<FormFileRecord, 'id'>
+  fileData: EntityTable<FormFileData, 'id'>
 }
 
 db.version(1).stores({
@@ -63,6 +88,14 @@ db.version(3).stores({
   profile: 'id',
   answers: 'url',
   settings: 'name',
+})
+db.version(4).stores({
+  postings: 'url',
+  profile: 'id',
+  answers: 'url',
+  settings: 'name',
+  files: '++id',
+  fileData: 'id',
 })
 
 /** 공고를 저장한다. 주소가 같은 공고가 이미 있으면 내용을 새것으로 바꾼다. */
@@ -145,4 +178,31 @@ export async function loadAutoFill(): Promise<boolean> {
 export async function saveAutoFill(on: boolean): Promise<void> {
   if (on) await db.settings.delete('autoFill')
   else await db.settings.put({ name: 'autoFill', value: 'off' })
+}
+
+/** 올린 양식 파일을 저장하고 붙은 번호를 돌려준다. */
+export function addFormFile(file: Omit<FormFileRecord, 'id' | 'savedAt'>, bytes: Uint8Array<ArrayBuffer>): Promise<number> {
+  return db.transaction('rw', db.files, db.fileData, async () => {
+    const id = await db.files.add({ ...file, savedAt: new Date().toISOString() })
+    await db.fileData.put({ id, bytes })
+    return id
+  })
+}
+
+/** 올린 양식 파일의 원래 내용. 없으면 undefined */
+export async function loadFormFileBytes(id: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  return (await db.fileData.get(id))?.bytes
+}
+
+/** 양식 파일에서 고친 내용을 저장한다. 파일의 원래 내용은 건드리지 않는다. */
+export async function saveFormEdits(id: number, edits: DocEdits, filled: FillResult['filled']): Promise<void> {
+  await db.files.update(id, { edits, filled })
+}
+
+/** 올린 양식 파일과 거기에 고친 내용을 지운다. */
+export function deleteFormFile(id: number): Promise<void> {
+  return db.transaction('rw', db.files, db.fileData, async () => {
+    await db.files.delete(id)
+    await db.fileData.delete(id)
+  })
 }

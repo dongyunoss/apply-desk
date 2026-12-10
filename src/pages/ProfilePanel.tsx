@@ -17,12 +17,14 @@ interface ProfilePanelProps {
   lead?: ReactNode
   /** 자동입력 버튼 아래에 더 보여 줄 것. 지원하기 화면의 확장 프로그램 안내가 들어간다. */
   children?: ReactNode
+  /** 채용 사이트에서 쓰는 즐겨찾기 버튼 안내를 보여 줄지. 양식 파일 화면에서는 쓸 일이 없어 감춘다. */
+  siteAutofill?: boolean
 }
 
 /**
  * 저장해 둔 인적사항을 불러와 보여 주고 자동입력 버튼을 두는 칸.
  * 자동입력이 무엇을 채우는지는 화면이 정한다. 지원서 채우기에서는 고른 공고의 양식을,
- * 지원하기에서는 채용 사이트 페이지를 채운다.
+ * 지원하기에서는 채용 사이트 페이지를, 양식 파일에서는 올린 파일의 표를 채운다.
  * 인적사항은 보여 주기만 한다. 복사해서 붙여넣는 버튼은 두지 않는다. 채우는 일은 자동입력이 한다.
  */
 export default function ProfilePanel({
@@ -33,6 +35,7 @@ export default function ProfilePanel({
   onAutofill,
   lead,
   children,
+  siteAutofill = true,
 }: ProfilePanelProps) {
   const saved = profile.filter((item) => item.value.trim() !== '')
 
@@ -86,7 +89,7 @@ export default function ProfilePanel({
       )}
       {children}
 
-      {saved.length > 0 && <SiteAutofill profile={profile} />}
+      {siteAutofill && saved.length > 0 && <SiteAutofill profile={profile} />}
     </aside>
   )
 }
