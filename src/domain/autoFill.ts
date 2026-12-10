@@ -17,13 +17,29 @@ export const MAX_AUTO_AI_RUNS = 10
 /** 검색창, 댓글 칸처럼 지원서의 칸이 아닌 것의 이름 */
 const NOT_A_FORM = /검색|댓글|search|keyword|query|comment|q&a/i
 
-/** 내 정보를 넣을 만한 칸인지 본다. 공고 페이지의 검색창과 댓글 칸은 지원서의 칸이 아니다. */
+/**
+ * 로그인 화면의 아이디 칸, 그림문자(보안문자) 칸, 인증번호 칸처럼 내 정보를 넣는 곳이 아닌 칸에 적힌 글.
+ * 지원하려면 로그인 화면을 지나가야 하는데, 그 화면을 지원서로 보고 채우려 들거나 Claude를 부르지 않게 한다.
+ */
+const NOT_MY_INFO =
+  /아이디|로그인|그림\s*문자|보안\s*문자|자동\s*입력\s*방지|인증\s*번호|인증\s*코드|captcha|log-?in|sign-?in|(^|[^a-z])id($|[^a-z])/i
+
+/** 위와 같은 칸의 name 속성. 글과 달리 school_id 같은 이름이 흔하므로, 로그인 칸에 쓰는 이름만 본다. */
+const NOT_MY_INFO_NAME = /^(user|login|member|mem|m)?[_-]?id$|^login|captcha/i
+
+/**
+ * 내 정보를 넣을 만한 지원서의 칸인지 본다. 공고 페이지의 검색창과 댓글 칸, 로그인 화면의 칸은 지원서의 칸이 아니다.
+ * 이것은 페이지에 지원서가 있는지, 지원서 칸이 새로 보였는지를 가리는 데만 쓴다. 지원서가 있는 페이지에서는
+ * 이런 칸도 그대로 Claude에게 보여 주고, 넣지 말지는 채우는 쪽이 정한다.
+ */
 function isFormField(field: PageField): boolean {
   if (field.inputType === 'search') return false
-  return !NOT_A_FORM.test([field.label, field.group ?? '', field.placeholder ?? '', field.name ?? ''].join(' '))
+  const shown = [field.label, field.group ?? '', field.placeholder ?? ''].join(' ')
+  if (NOT_MY_INFO.test(shown) || NOT_MY_INFO_NAME.test(field.name ?? '')) return false
+  return !NOT_A_FORM.test(`${shown} ${field.name ?? ''}`)
 }
 
-/** 지원서의 칸이 하나라도 있는 페이지인지 본다. 검색창과 댓글 칸뿐인 공고 페이지는 양식으로 보지 않는다. */
+/** 지원서의 칸이 하나라도 있는 페이지인지 본다. 검색창과 댓글 칸뿐인 공고 페이지, 로그인 화면은 양식으로 보지 않는다. */
 export function isFormPage(page: PageSnapshot): boolean {
   return page.fields.some(isFormField)
 }

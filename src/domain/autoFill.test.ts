@@ -65,6 +65,39 @@ describe('freshFields', () => {
     ]
     expect(freshFields(pages, new Set())).toEqual([])
   })
+
+  it('로그인 화면의 아이디 칸, 그림문자 칸, 인증번호 칸은 지원서의 칸으로 세지 않는다', () => {
+    const pages = [
+      pageOf([
+        field('NO.1 잡코리아·알바몬 통합 ID', { name: 'M_ID' }),
+        field('그림문자', { placeholder: '보이는 순서대로 숫자 및 문자를 모두 입력해 주세요.' }),
+        field('', { placeholder: '아이디를 입력하세요' }),
+        field('', { name: 'user_id' }),
+        field('인증번호 입력', { name: 'Certify_Num' }),
+        field('자동입력 방지 문자'),
+        field('Login', { name: 'loginId' }),
+      ]),
+    ]
+    expect(freshFields(pages, new Set())).toEqual([])
+  })
+
+  it('아이디 칸이 있는 회원가입·지원서 양식에서는 나머지 칸을 그대로 센다', () => {
+    const pages = [
+      pageOf([
+        field('아이디(잡코리아, 알바몬 통합 ID)', { name: 'idcheck' }),
+        field('이름(실명)', { name: 'M_Name' }),
+        field('이메일', { name: 'M_Email' }),
+        field('인증번호 입력', { name: 'Certify_Num' }),
+      ]),
+    ]
+    expect(freshFields(pages, new Set()).map((found) => found.label)).toEqual(['이름(실명)', '이메일'])
+    expect(isFormPage(pages[0])).toBe(true)
+  })
+
+  it('name이 _id로 끝날 뿐인 지원서 칸은 그대로 센다', () => {
+    const pages = [pageOf([field('학교', { name: 'school_id' }), field('전공', { name: 'major_id' }), field('동아리 활동', { name: 'identity' })])]
+    expect(freshFields(pages, new Set())).toHaveLength(3)
+  })
 })
 
 describe('isFormPage', () => {
@@ -75,5 +108,10 @@ describe('isFormPage', () => {
   it('검색창과 댓글 칸뿐이거나 칸이 없으면 양식이 있는 페이지가 아니다', () => {
     expect(isFormPage(pageOf([field('검색어', { name: 'keyword' })]))).toBe(false)
     expect(isFormPage(pageOf([]))).toBe(false)
+  })
+
+  it('아이디와 그림문자 칸뿐인 로그인 화면은 양식이 있는 페이지가 아니다', () => {
+    expect(isFormPage(pageOf([field('통합 ID', { name: 'M_ID' }), field('그림문자')]))).toBe(false)
+    expect(isFormPage(pageOf([field('', { placeholder: '아이디를 입력하세요' })]))).toBe(false)
   })
 })
