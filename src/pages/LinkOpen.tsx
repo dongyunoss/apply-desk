@@ -94,7 +94,8 @@ export default function LinkOpen({ compact = false }: LinkOpenProps) {
       <p className="mt-1 mb-4 text-sm text-stone-600">
         지원할 공고나 지원서 화면의 링크를 직접 넣어 엽니다. 어느 사이트의 링크든 이 앱 안에서 열고, 지원서 칸이
         보이면 저장해 둔 인적사항이 알아서 채워집니다. {SOURCE_NAMES}가 아닌 사이트는 처음 열 때 브라우저가 자동입력을
-        허용할지 한 번 묻습니다.
+        허용할지 한 번 묻습니다. 이 앱 안에 열리지 않는 사이트는 새 탭에서 열고, 그 탭에서 자동입력 확장 프로그램의
+        아이콘을 누르면 채워집니다.
       </p>
       <form id="link-open" onSubmit={open}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">

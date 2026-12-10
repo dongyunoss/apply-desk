@@ -2,7 +2,7 @@ import { buttonClass } from '../components/buttonClass.ts'
 import CopyButton from '../components/CopyButton.tsx'
 import { SOURCE_NAMES } from '../domain/sources.ts'
 import { zipFiles } from '../domain/zip.ts'
-import { EXTENSION_VERSION, EXTENSION_ZIP_NAME, extensionFiles } from '../extension/extensionFiles.ts'
+import { EXTENSION_SHORTCUT, EXTENSION_VERSION, EXTENSION_ZIP_NAME, extensionFiles } from '../extension/extensionFiles.ts'
 
 /** 확장 프로그램 관리 화면의 주소. 웹 페이지에서는 이 주소로 가는 링크를 걸 수 없어 복사하게 한다. */
 const EXTENSIONS_PAGE = 'chrome://extensions'
@@ -26,7 +26,8 @@ function downloadExtension() {
  * 자동입력 확장 프로그램을 받아 설치하는 방법을 알려 주는 칸.
  *
  * 브라우저는 한 사이트의 페이지가 다른 사이트의 페이지를 고치지 못하게 막는다. 그래서 채용 사이트의 칸은
- * 브라우저에 설치한 확장 프로그램만 채울 수 있다. 한 번 설치하면 그 뒤로는 지원서 칸이 보일 때마다 알아서 채워진다.
+ * 브라우저에 설치한 확장 프로그램만 채울 수 있다. 한 번 설치하면 지원서가 열린 탭에서 확장 프로그램의 아이콘을
+ * 누르기만 해도 채워지고, 이 앱 안에 연 지원서는 칸이 보일 때마다 알아서 채워진다.
  *
  * update가 참이면 예전 버전을 설치해 둔 사람에게 새 버전으로 바꾸는 방법을 알려 준다.
  */
@@ -38,8 +39,8 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
       </h3>
       <p className="mt-1 text-xs text-stone-600">
         {update
-          ? `새 버전(${EXTENSION_VERSION})이 있어야 지원서 칸이 보일 때 누르지 않아도 채워지고, 새 탭이나 새 창에 열린 지원서와 ${SOURCE_NAMES}가 아닌 사이트의 지원서도 채워집니다.`
-          : '한 번만 설치하면, 그 뒤로는 지원서 칸이 보일 때마다 저장해 둔 인적사항이 알아서 채워집니다. 컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다.'}
+          ? `새 버전(${EXTENSION_VERSION})부터는 어느 사이트에서든, 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면 저장해 둔 인적사항이 채워집니다. 이 화면을 열어 두지 않아도 됩니다.`
+          : '한 번만 설치하면, 어느 사이트에서든 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르기만 해도 저장해 둔 인적사항이 채워집니다. 이 화면 안에 연 지원서는 칸이 보일 때마다 누르지 않아도 채워집니다. 컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다.'}
       </p>
       <ol className="mt-3 list-decimal space-y-3 pl-5">
         <li>
@@ -65,14 +66,19 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
           폴더)를 고릅니다.
         </li>
         <li>
-          이 화면으로 돌아와 새로고침합니다. 그 뒤로는 지원서 칸이 보이면 알아서 채워집니다.
+          이 화면으로 돌아와 새로고침합니다. 이때 저장해 둔 인적사항이 확장 프로그램 안으로 복사됩니다.
+        </li>
+        <li>
+          주소창 오른쪽의 퍼즐 모양 단추를 눌러 <strong>apply-desk 자동입력</strong>을 고정(핀)해 둡니다. 그 뒤로는
+          지원서가 열린 탭에서 그 아이콘을 누르면 칸이 채워집니다. 단축키({EXTENSION_SHORTCUT})로도 됩니다.
         </li>
       </ol>
       <p className="mt-3 text-xs text-stone-500">
-        확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지에서 동작합니다. 다른 사이트는 그 사이트의 링크를 열 때
-        브라우저가 허용할지 묻고, 허용한 사이트에서만 동작합니다. 내 정보를 저장하거나 어디로 보내지 않고, 이
-        지원하기 화면을 열어 둔 동안 그 사이트들의 페이지에서 양식을 읽고 칸에 넣기만 합니다. 브라우저의 공식
-        스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
+        확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지, 그리고 내가 아이콘을 누른 탭에서만 동작합니다. 아이콘을
+        누르지 않은 다른 사이트는 그 사이트의 링크를 이 앱에서 열 때 브라우저가 허용할지 묻고, 허용한 사이트에서만
+        동작합니다. 아이콘을 눌렀을 때 이 앱이 닫혀 있어도 채울 수 있도록, 이 앱을 열 때마다 내 정보의 사본을 이
+        브라우저의 확장 프로그램 안에 넣어 둡니다. 사본은 어디로도 보내지 않고, 확장 프로그램을 지우면 같이
+        지워집니다. 브라우저의 공식 스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
       </p>
     </div>
   )

@@ -5,6 +5,7 @@ import { fieldClass, invalidFieldClass } from '../components/fieldClass.ts'
 import Page from '../components/Page.tsx'
 import { loadProfile, saveProfile } from '../db.ts'
 import { isDefaultItem, validateProfile, type ProfileItem } from '../domain/profile.ts'
+import { popupReady } from '../useProfileCopy.ts'
 
 /** 기본 항목 입력 칸의 예시 글. 모두 가상의 값이다. */
 const PLACEHOLDERS: Record<string, string> = {
@@ -136,6 +137,13 @@ function ProfileForm({ initial }: { initial: ProfileItem[] }) {
           ) : null}
         </p>
       </div>
+      {popupReady() && (
+        <p id="extension-copy" className="text-xs text-stone-500">
+          자동입력 확장 프로그램이 연결되어 있습니다. 저장한 내용은 확장 프로그램 안에도 사본으로 들어가, 지원서가 열린
+          탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 채워집니다. 사본도 이 브라우저 안에만 있고 어디로도
+          보내지 않습니다.
+        </p>
+      )}
     </form>
   )
 }

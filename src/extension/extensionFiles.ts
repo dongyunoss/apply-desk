@@ -1,13 +1,16 @@
 import { fillFormOnPage } from '../domain/autofillPage.ts'
 import { agentOnPage } from '../domain/pageAgent.ts'
-import { SOURCE_DOMAINS, SOURCE_NAMES } from '../domain/sources.ts'
+import { SOURCE_DOMAINS } from '../domain/sources.ts'
 import type { ZipEntry } from '../domain/zip.ts'
 import background from './background.js?raw'
 import bridge from './bridge.js?raw'
+import { iconPng } from './icon.ts'
+import popupPage from './popup.html?raw'
+import popup from './popup.js?raw'
 import watch from './watch.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.3.0'
+export const EXTENSION_VERSION = '1.4.0'
 
 /** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
 export const AGENT_EXTENSION_VERSION = '1.1.0'
@@ -22,6 +25,20 @@ export const AUTO_EXTENSION_VERSION = '1.2.0'
  * 사람인, 잡코리아, 링커리어가 아닌 사이트도 사용자가 허용하면 채울 수 있는 가장 낮은 확장 프로그램 버전.
  */
 export const SITES_EXTENSION_VERSION = '1.3.0'
+
+/**
+ * 아이콘을 눌러 채우기를 할 수 있는 가장 낮은 확장 프로그램 버전. 이 버전부터 지원서가 열린 탭에서
+ * 확장 프로그램의 아이콘을 누르면, apply-desk 화면을 열어 두지 않아도 어느 사이트든 그 탭의 칸을 채운다.
+ * 그러려고 내 정보의 사본을 확장 프로그램 안에 넣어 둔다.
+ */
+export const POPUP_EXTENSION_VERSION = '1.4.0'
+
+/**
+ * 아이콘을 누르는 대신 쓰는 단축키. 브라우저나 다른 확장 프로그램이 이미 쓰는 키면 브라우저가 정해 주지 않는다
+ * (Alt+Shift+A는 Chrome이 쓰고 있어 정해지지 않았다). Mac에서는 Command 대신 Control을 쓴다. Command+Shift+F는 Chrome이 쓴다.
+ */
+export const EXTENSION_SHORTCUT = 'Ctrl+Shift+F'
+const MAC_SHORTCUT = 'MacCtrl+Shift+F'
 
 /** 설치된 확장 프로그램의 버전이 needed 이상인지 본다. */
 export function versionAtLeast(installed: string, needed: string): boolean {
@@ -51,6 +68,8 @@ function appPattern(appUrl: string): string {
  *
  * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서 동작한다.
  * 다른 https 사이트는 사용자가 하나씩 허용해야 닿는다(optional_host_permissions). 설치만으로는 닿지 않는다.
+ * 그 밖에는 사용자가 아이콘(또는 단축키)을 누른 탭에만, 그때만 닿는다(activeTab). 아이콘을 누르면 뜨는 창(popup.html)이
+ * 그 탭을 채워 달라고 한다. 채울 내용인 내 정보의 사본을 넣어 두려고 storage 권한을 받는다.
  * 채용 사이트 페이지에는 적는 칸이 새로 보였는지만 알리는 watch.js가 붙는다.
  * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를, AI 자동입력이 양식을 읽고 만지는 코드는
  * agentOnPage를 글자 그대로 담는다.
@@ -62,12 +81,23 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     manifest_version: 3,
     name: 'apply-desk 자동입력',
     version: EXTENSION_VERSION,
-    description: `apply-desk의 지원하기 화면을 열어 둔 동안, ${SOURCE_NAMES}와 내가 허용한 사이트의 페이지에 지원서 칸이 보이면 내 정보를 채웁니다.`,
-    permissions: ['scripting'],
+    // 브라우저는 설명을 132자까지만 받는다.
+    description: '지원서가 열린 탭에서 이 아이콘을 누르면 apply-desk에 저장해 둔 내 정보를 칸에 채웁니다. 제출은 하지 않습니다.',
+    // 아이콘 창이 apply-desk를 열 때 쓰는 주소
+    homepage_url: appUrl,
+    icons: { 128: 'icon.png' },
+    // activeTab: 사용자가 아이콘을 누른 탭에만 닿는다. storage: 내 정보의 사본을 이 브라우저 안에 넣어 둔다.
+    permissions: ['scripting', 'activeTab', 'storage'],
     host_permissions: [app, ...sites],
     // 다른 사이트는 지원하기 화면에서 그 사이트를 열 때 브라우저가 묻고, 허용한 사이트에만 닿는다.
     optional_host_permissions: ['https://*/*'],
     background: { service_worker: 'background.js' },
+    action: {
+      default_title: 'apply-desk 자동입력: 이 페이지의 지원서 칸 채우기',
+      default_icon: { 128: 'icon.png' },
+      default_popup: 'popup.html',
+    },
+    commands: { _execute_action: { suggested_key: { default: EXTENSION_SHORTCUT, mac: MAC_SHORTCUT } } },
     content_scripts: [
       // 첫째는 앱 화면에 붙는 bridge.js여야 한다. background.js가 이 순서로 앱의 주소 규칙을 읽는다.
       { matches: [app], js: ['bridge.js'], run_at: 'document_start' },
@@ -102,7 +132,10 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     { name: 'background.js', text: background },
     { name: 'bridge.js', text: bridge },
     { name: 'watch.js', text: watch },
+    { name: 'popup.html', text: popupPage },
+    { name: 'popup.js', text: popup },
     { name: 'fill.js', text: fill },
     { name: 'agent.js', text: agent },
+    { name: 'icon.png', bytes: iconPng() },
   ]
 }

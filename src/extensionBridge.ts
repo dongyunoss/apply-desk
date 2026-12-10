@@ -21,6 +21,9 @@ import type { PageCommand, PageSnapshot } from './domain/pageAgent.ts'
  * 여기서 "채용 사이트 페이지"는 이 화면 안에 열린 것과, 이 브라우저의 다른 탭이나 창에 열려 있는
  * 사람인, 잡코리아, 링커리어 페이지를 모두 가리킨다(확장 프로그램 1.2.0부터. 그 전에는 이 화면 안의 것만).
  * 1.3.0부터는 사용자가 하나씩 허용해 준 다른 사이트의 페이지도 든다.
+ *
+ * 1.4.0부터는 이 화면을 거치지 않는 길이 하나 더 있다. 사용자가 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면
+ * 확장 프로그램이 넣어 둔 내 정보의 사본으로 그 탭을 채운다. 그 사본은 여기서 보낸다(saveProfileCopy).
  */
 
 /** 확장 프로그램이 이 화면에 붙어 있으면 그 버전, 없으면 null. */
@@ -112,6 +115,16 @@ export async function siteAllowed(site: string): Promise<boolean | null> {
  */
 export async function allowSite(site: string): Promise<boolean | null> {
   return readAllowed(await ask('allow', { origin: site }, ALLOW_TIMEOUT_MS))
+}
+
+/**
+ * 지금의 내 정보를 확장 프로그램 안에 사본으로 넣어 둔다(확장 프로그램 1.4.0부터). 넣어 두었으면 true.
+ * 사용자가 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면, 이 화면이 닫혀 있어도 그 사본으로 칸을 채운다.
+ * 사본은 이 브라우저의 확장 프로그램 저장소에만 있고 어디로도 보내지 않는다. entries가 비어 있으면 넣어 둔 것을 지운다.
+ */
+export async function saveProfileCopy(entries: AutofillEntry[]): Promise<boolean> {
+  const answer = await ask('profile', { entries }, TIMEOUT_MS)
+  return typeof answer === 'object' && answer !== null && (answer as { ok?: unknown }).ok === true
 }
 
 /**

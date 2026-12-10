@@ -1,7 +1,8 @@
 // apply-desk 자동입력 확장 프로그램이 apply-desk 화면에 넣는 스크립트.
 //
 // 웹 페이지는 확장 프로그램에 직접 말을 걸 수 없다. 그래서 이 스크립트가 화면과 확장 프로그램 사이에서
-// 자동입력 요청과 그 결과, 그리고 채용 사이트 페이지의 양식이 바뀌었다는 알림만 전해 준다. 내 정보는 저장하지 않는다.
+// 자동입력 요청과 그 결과, 그리고 채용 사이트 페이지의 양식이 바뀌었다는 알림만 전해 준다.
+// 화면이 보낸 내 정보의 사본도 확장 프로그램에 전한다. 넣어 두는 것은 배경 스크립트가 하고, 이 스크립트는 아무것도 저장하지 않는다.
 
 // 화면이 확장 프로그램이 설치되어 있는지 알 수 있게 표시를 남긴다.
 document.documentElement.dataset.applyDeskExtension = chrome.runtime.getManifest().version
@@ -15,6 +16,8 @@ const REQUESTS = {
   // 사람인, 잡코리아, 링커리어가 아닌 사이트: 허용받았는지 묻기, 허용을 청하기(브라우저가 사용자에게 묻는다)
   'site-request': { result: 'site-result', toExtension: (message) => ({ kind: 'site', origin: message.origin }) },
   'allow-request': { result: 'allow-result', toExtension: (message) => ({ kind: 'allow-site', origin: message.origin }) },
+  // 아이콘을 눌러 채울 때 쓰도록, 지금의 내 정보를 확장 프로그램 안에 사본으로 넣어 두기
+  'profile-request': { result: 'profile-result', toExtension: (message) => ({ kind: 'profile', entries: message.entries }) },
 }
 
 window.addEventListener('message', (event) => {

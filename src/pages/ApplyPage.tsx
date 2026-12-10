@@ -16,6 +16,7 @@ import { canEmbed, otherSite, SOURCE_NAMES, sourceName } from '../domain/sources
 import {
   AGENT_EXTENSION_VERSION,
   AUTO_EXTENSION_VERSION,
+  POPUP_EXTENSION_VERSION,
   SITES_EXTENSION_VERSION,
   versionAtLeast,
 } from '../extension/extensionFiles.ts'
@@ -51,7 +52,7 @@ const FRAME_ALLOWS =
  * 그 일은 브라우저에 설치한 확장 프로그램만 할 수 있다.
  */
 const NEEDS_EXTENSION =
-  '채용 사이트의 칸은 브라우저가 막고 있어 이 앱만으로는 채울 수 없습니다. 아래의 자동입력 확장 프로그램을 한 번 설치하면, 그 뒤로는 지원서 칸이 보일 때마다 알아서 채워집니다.'
+  '채용 사이트의 칸은 브라우저가 막고 있어 이 앱만으로는 채울 수 없습니다. 아래의 자동입력 확장 프로그램을 한 번 설치하면, 그 뒤로는 지원서 칸이 보일 때마다 알아서 채워집니다. 다른 탭에 연 지원서는 확장 프로그램의 아이콘을 누르면 채워집니다.'
 
 /** 채운 뒤 채용 사이트 페이지 위에 잠깐 띄우는 말. 내 정보의 내용은 담지 않는다. */
 const pageNote = (filled: string[]) =>
@@ -70,6 +71,9 @@ const pageNote = (filled: string[]) =>
  *
  * 사람인, 잡코리아, 링커리어가 아닌 사이트는 확장 프로그램이 처음부터 닿지 못한다. 그 사이트를 채워도 되는지
  * 브라우저가 사용자에게 묻고, 허용한 사이트만 채운다.
+ *
+ * 다른 사이트 안에 열리는 것을 막아 둔 사이트가 많다. 그런 사이트는 새 탭에서 열고, 그 탭에서 확장 프로그램의
+ * 아이콘을 눌러 채운다(확장 프로그램 1.4.0부터). 그 길은 이 화면을 거치지 않으므로 허용을 묻지도 않는다.
  */
 export default function ApplyPage() {
   const [params] = useSearchParams()
@@ -157,6 +161,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
   const agentReady = extension !== null && versionAtLeast(extension, AGENT_EXTENSION_VERSION)
   const autoReady = extension !== null && versionAtLeast(extension, AUTO_EXTENSION_VERSION)
   const sitesReady = extension !== null && versionAtLeast(extension, SITES_EXTENSION_VERSION)
+  // 1.4.0부터는 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면 어느 사이트든 채운다.
+  const popupReady = extension !== null && versionAtLeast(extension, POPUP_EXTENSION_VERSION)
   // 다른 사이트를 채워도 된다고 허용받았는지. null은 아직 모름, asked는 방금 물었는데 사용자가 거절했거나 묻지 못한 것이다.
   const [access, setAccess] = useState<{ allowed: boolean | null; asked: 'denied' | 'failed' | null }>({
     allowed: null,
@@ -340,7 +346,7 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
       : more !== undefined && !sitesReady
         ? `${SOURCE_NAMES}가 아닌 사이트는 확장 프로그램 ${SITES_EXTENSION_VERSION}부터 채울 수 있습니다. 아래에서 새 버전으로 바꿔 주세요.`
         : more !== undefined && access.allowed !== true
-          ? `이 사이트(${moreName})는 아직 자동입력을 허용하지 않았습니다. 위의 허용 버튼을 눌러 주세요.`
+          ? `이 사이트(${moreName})는 아직 자동입력을 허용하지 않았습니다. 위의 허용 버튼을 눌러 주세요.${popupReady ? ' 새 탭에 연 지원서는 허용하지 않아도, 그 탭에서 확장 프로그램의 아이콘을 누르면 채워집니다.' : ''}`
           : entries.length === 0
         ? '저장된 인적사항이 없어 채울 내용이 없습니다.'
         : filling === 'agent'
@@ -401,6 +407,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                   <b className="font-medium text-stone-800">
                     아래가 비어 있거나 연결을 거부했다고 나오면, 이 사이트가 다른 사이트 안에 열리는 것을 막아 둔
                     것입니다. 그때는 새 탭에서 열기를 누르세요.
+                    {popupReady &&
+                      ' 새 탭에 지원서가 열리면 브라우저의 apply-desk 자동입력 아이콘을 눌러 채웁니다.'}
                   </b>
                   {reachable &&
                     autoReady &&
@@ -428,8 +436,16 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 <Link to={answersPath(posting.url)} className="font-medium text-stone-900 underline">
                   지원서 채우기
                 </Link>
-                에서 양식을 채우거나, 위의 새 탭에서 열기를 누르세요. 새 탭에 연 그 사이트의 지원서는 오른쪽{' '}
-                <b className="font-medium">채용 사이트에서 바로 채우기</b>의 즐겨찾기 버튼으로 채웁니다.
+                에서 양식을 채우거나, 위의 새 탭에서 열기를 누르세요. 새 탭에 연 그 사이트의 지원서는{' '}
+                {popupReady ? (
+                  <>
+                    그 탭에서 브라우저의 <b className="font-medium">apply-desk 자동입력</b> 아이콘을 눌러 채웁니다.
+                  </>
+                ) : (
+                  <>
+                    오른쪽 <b className="font-medium">채용 사이트에서 바로 채우기</b>의 즐겨찾기 버튼으로 채웁니다.
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -459,6 +475,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                       <p className="mt-1 text-xs text-stone-700">
                         확장 프로그램은 {SOURCE_NAMES}에만 처음부터 닿습니다. <b className="font-medium">{moreName}</b>
                         의 칸을 채우려면 한 번 허용해 주세요. 누르면 브라우저가 허용할지 묻습니다.
+                        {popupReady &&
+                          ' 허용하지 않아도, 새 탭에 연 지원서는 그 탭에서 확장 프로그램의 아이콘을 누르면 채워집니다.'}
                       </p>
                       <button type="button" id="allow-site" onClick={() => void askAccess()} className={`mt-3 ${buttonClass.primary}`}>
                         이 사이트에서 자동입력 허용
@@ -520,6 +538,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                   ? 'Claude가 지원서 양식을 읽고 내 정보를 알맞은 칸에 넣습니다.'
                   : '이름이 내 정보 항목과 같은 빈 칸을 채웁니다.'}{' '}
                 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
+                {popupReady &&
+                  ' 다른 탭에 연 지원서는 어느 사이트든, 그 탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 채워집니다.'}
               </p>
               <AgentBox
                 apiKey={apiKey}
@@ -531,7 +551,7 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 onPlainFill={() => void fillNow(false)}
                 plainBlocked={blocked !== null}
               />
-              {(!autoReady || (more !== undefined && !sitesReady)) && <ExtensionInstall update />}
+              {!popupReady && <ExtensionInstall update />}
             </>
           )}
         </ProfilePanel>

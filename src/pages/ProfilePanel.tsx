@@ -102,8 +102,8 @@ function SiteAutofill({ profile }: { profile: ProfileItem[] }) {
     <details className="mt-4 border-t border-stone-200 pt-3 text-sm">
       <summary className="cursor-pointer font-medium">채용 사이트에서 바로 채우기</summary>
       <p className="mt-2 text-stone-600">
-        자동입력 확장 프로그램을 설치하지 않았거나, 확장 프로그램이 닿지 않는 사이트의 지원서를 새 탭으로
-        열었을 때는 즐겨찾기 버튼으로 채웁니다. 이 앱 안에 열어 둔 페이지에는 듣지 않습니다.
+        자동입력 확장 프로그램을 설치하지 않았을 때는 즐겨찾기 버튼으로 채웁니다. 확장 프로그램을 설치했다면
+        지원서가 열린 탭에서 그 아이콘을 누르는 쪽이 간편합니다. 이 앱 안에 열어 둔 페이지에는 듣지 않습니다.
       </p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-stone-600">
         <li>아래 자동입력 버튼을 브라우저의 즐겨찾기 막대로 끌어다 놓습니다.</li>

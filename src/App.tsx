@@ -6,6 +6,7 @@ import FormFilePage from './pages/FormFilePage.tsx'
 import ImportPage from './pages/ImportPage.tsx'
 import PostingsPage from './pages/PostingsPage.tsx'
 import ProfilePage from './pages/ProfilePage.tsx'
+import { useProfileCopy } from './useProfileCopy.ts'
 
 /**
  * 주소의 # 뒤에 화면 경로를 두는 HashRouter를 쓴다. GitHub Pages는 정적 파일만 내주므로,
@@ -24,6 +25,8 @@ function Layout() {
   // 지원하기 화면은 채용 사이트의 페이지를 안에 넣으므로 창의 너비를 다 쓴다.
   // 양식 파일을 열어 둔 화면도 문서와 인적사항을 좌우로 나란히 둔다.
   const { pathname, search } = useLocation()
+  // 자동입력 확장 프로그램이 있으면, 아이콘을 눌러 채울 때 쓰도록 내 정보의 사본을 넣어 둔다.
+  useProfileCopy()
   const width = pathname.startsWith('/apply')
     ? 'max-w-none'
     : pathname.startsWith('/answers') || (pathname.startsWith('/file') && search.includes('id='))

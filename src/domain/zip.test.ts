@@ -62,6 +62,14 @@ describe('zipFiles', () => {
     expect(first.time).toBe((9 << 11) | (30 << 5) | 10)
   })
 
+  it('글이 아닌 파일(그림)은 받은 내용 그대로 담는다', () => {
+    const picture = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 255, 128])
+    const bytes = zipFiles([{ name: 'icon.png', bytes: picture }, { name: 'a.txt', text: '가' }], new Date(2026, 11, 10))
+    const at = 30 + 'icon.png'.length
+    expect([...bytes.subarray(at, at + picture.length)]).toEqual([...picture])
+    expect(readZip(bytes).map(({ name }) => name)).toEqual(['icon.png', 'a.txt'])
+  })
+
   it('파일이 없어도 빈 zip이 된다', () => {
     const bytes = zipFiles([], new Date(2026, 11, 10))
     expect(bytes.length).toBe(22)

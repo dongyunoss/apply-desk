@@ -1,9 +1,11 @@
-/** zip에 넣을 글 파일 하나. */
-export interface ZipEntry {
-  /** zip 안에서의 경로. 예: manifest.json */
-  name: string
-  text: string
-}
+/** zip에 넣을 파일 하나. 글 파일은 text로, 그림 같은 파일은 bytes로 준다. */
+export type ZipEntry =
+  | {
+      /** zip 안에서의 경로. 예: manifest.json */
+      name: string
+      text: string
+    }
+  | { name: string; bytes: Uint8Array }
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
@@ -29,7 +31,7 @@ const END_RECORD = 22
 const UTF8_NAMES = 0x0800
 
 /**
- * 글 파일 몇 개를 zip 하나로 묶는다. 압축은 하지 않고 그대로 담는다(stored).
+ * 파일 몇 개를 zip 하나로 묶는다. 압축은 하지 않고 그대로 담는다(stored).
  *
  * 확장 프로그램의 파일들을 한 번에 내려받게 하려고 쓴다. 파일이 작고 몇 개뿐이라
  * 압축 라이브러리를 들이지 않고 zip의 틀만 직접 쓴다.
@@ -37,7 +39,7 @@ const UTF8_NAMES = 0x0800
 export function zipFiles(files: ZipEntry[], modified: Date): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder()
   const entries = files.map((file) => {
-    const data = encoder.encode(file.text)
+    const data = 'bytes' in file ? file.bytes : encoder.encode(file.text)
     return { name: encoder.encode(file.name), data, crc: crc32(data) }
   })
   // zip은 1980년부터의 날짜를 2초 단위로 적는다.
