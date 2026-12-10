@@ -29,7 +29,7 @@ export interface PostingAnswers {
   overrides: Record<string, string>
 }
 
-/** 앱 설정. 지금은 자동으로 찾기에 쓰는 Claude API 키 하나뿐이다. */
+/** 앱 설정. 지금은 내 API 키로 지금 새로 찾기에 쓰는 Claude API 키 하나뿐이다. */
 interface SettingRecord {
   name: 'apiKey'
   value: string
@@ -37,7 +37,7 @@ interface SettingRecord {
 
 /**
  * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 이 파일에는 밖으로 보내는 코드가 없다.
- * API 키는 자동으로 찾기(postingSearch.ts)가 Claude API를 부를 때만 쓴다.
+ * API 키는 지금 새로 찾기(postingSearch.ts)가 Claude API를 부를 때만 쓴다.
  */
 export const db = new Dexie('apply-desk') as Dexie & {
   postings: EntityTable<SavedPosting, 'url'>
