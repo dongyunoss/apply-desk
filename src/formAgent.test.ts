@@ -5,6 +5,7 @@ import { agentItems } from './domain/agentPrompt.ts'
 import { agentOnPage, type PageStep } from './domain/pageAgent.ts'
 import type { ProfileItem } from './domain/profile.ts'
 import { AGENT_MODEL, MAX_STEPS, MAX_TURNS, runFormAgent, type AgentEvent } from './formAgent.ts'
+import { streamedReply } from './testing/streamedReply.ts'
 
 /** 내 정보. 모두 가상의 값이다. */
 const profile: ProfileItem[] = [
@@ -447,5 +448,108 @@ describe('runFormAgent: 진행 상황과 끝', () => {
     const { fetch } = fakeFetch((body) => reply([call('t1', 'click', { target: fieldsIn(body).opener('월 선택') })]))
 
     await expect(run(fetch, broken)).rejects.toThrow('확장 프로그램이 답하지 않았습니다.')
+  })
+})
+
+describe('runFormAgent: 답을 흘려받기 (확장 프로그램의 배경 스크립트에서)', () => {
+  const streamed = (content: Block[], stopReason?: string) => streamedReply(AGENT_MODEL, content, stopReason)
+  /** 온전한 JSON이 아닌 값을 넣은 도구 호출 */
+  const broken = (id: string, name: string, raw: string): Block => ({ type: 'tool_use', id, name, input: {}, raw })
+
+  it('흘려받은 조각을 모아 칸을 채운다. 도구에 넣을 값도 만들어지는 대로 보내 달라고 한다', async () => {
+    const { pages } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(
+      (body) => {
+        const { id } = fieldsIn(body)
+        return streamed([
+          text('이름과 전화번호를 넣겠습니다.'),
+          call('t1', 'fill_fields', {
+            fills: [
+              { field: id('지원자명'), item: '성명', part: 'whole' },
+              { field: id('휴대폰', 0), item: '연락처', part: 'phone_1' },
+            ],
+          }),
+        ])
+      },
+      streamed([text('성명과 연락처를 넣었습니다.')]),
+    )
+
+    const outcome = await run(fetch, pages, { stream: true })
+
+    expect([input('name').value, input('p1').value]).toEqual(['김가상', '010'])
+    expect(outcome).toEqual({ filled: ['성명', '연락처'], summary: '성명과 연락처를 넣었습니다.', finished: true })
+    expect(calls).toHaveLength(2)
+    for (const { body, raw } of calls) {
+      expect(body.stream).toBe(true)
+      expect(body.tools.every((tool: { eager_input_streaming?: boolean }) => tool.eager_input_streaming === true)).toBe(true)
+      for (const secret of Object.values(values)) expect(raw).not.toContain(secret)
+    }
+    // 받은 답을 그대로 다시 보낸다.
+    expect(calls[1].body.messages[1].content.map((block: Block) => block.type)).toEqual(['text', 'tool_use'])
+    expect(toolResults(calls[1].body)[0].tool_use_id).toBe('t1')
+  })
+
+  it('흘려받지 않을 때(앱 화면에서)는 그 표시를 보내지 않는다', async () => {
+    const { pages } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(reply([text('끝')]))
+    await run(fetch, pages)
+    expect(calls[0].body.tools.some((tool: object) => 'eager_input_streaming' in tool)).toBe(false)
+  })
+
+  it('도구에 넣을 값이 깨져서 오면 페이지에 시키지 않고 같은 것을 한 번 더 묻는다', async () => {
+    const { pages, acts } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(
+      streamed([broken('t1', 'fill_fields', '{"fills": ]]')]),
+      (body) => streamed([call('t2', 'fill_fields', { fills: [{ field: fieldsIn(body).id('지원자명'), item: '성명', part: 'whole' }] })]),
+      streamed([text('성명을 넣었습니다.')]),
+    )
+
+    const outcome = await run(fetch, pages, { stream: true })
+
+    expect(outcome.filled).toEqual(['성명'])
+    expect(calls).toHaveLength(3)
+    // 깨진 답은 버리고 처음과 같은 것을 물었다.
+    expect(calls[1].body.messages).toEqual(calls[0].body.messages)
+    expect(acts).toHaveLength(1)
+  })
+
+  it('두 번 다 깨져서 오면 그만둔다', async () => {
+    const { pages, acts } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(
+      streamed([broken('t1', 'fill_fields', '{"fills": ]]')]),
+      streamed([broken('t1', 'fill_fields', '{"fills": ]]')]),
+    )
+    await expect(run(fetch, pages, { stream: true })).rejects.toBeInstanceOf(AgentError)
+    expect(calls).toHaveLength(2)
+    expect(acts).toEqual([])
+  })
+
+  it('값이 중간에 끊겨 정해 둔 모양이 아니게 되면 페이지에 시키지 않고 Claude에게 잘못됐다고 돌려준다', async () => {
+    const { pages, acts } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(streamed([broken('t1', 'fill_fields', '{"fills": [')]), streamed([text('끝')]))
+
+    await run(fetch, pages, { stream: true })
+
+    expect(acts).toEqual([])
+    const [result] = toolResults(calls[1].body)
+    expect(result.is_error).toBe(true)
+    expect(result.content).toContain('INVALID_INPUT')
+  })
+
+  it('끝까지 받지 못한 답의 도구 호출은 하지 않는다', async () => {
+    const { pages, acts } = pagesOn(FORM)
+    const { fetch } = fakeFetch((body) =>
+      streamed([call('t1', 'fill_fields', { fills: [{ field: fieldsIn(body).id('지원자명'), item: '성명', part: 'whole' }] })], 'max_tokens'),
+    )
+    await expect(run(fetch, pages, { stream: true })).rejects.toThrow('끝까지 보지 못했습니다')
+    expect(acts).toEqual([])
+    expect(input('name').value).toBe('')
+  })
+
+  it('API가 거절하면 다시 묻지 않고 까닭을 알려 준다', async () => {
+    const { pages } = pagesOn(FORM)
+    const { fetch, calls } = fakeFetch(apiError(401, 'authentication_error', 'invalid x-api-key'))
+    await expect(run(fetch, pages, { stream: true })).rejects.toThrow('API 키가 맞지 않습니다')
+    expect(calls).toHaveLength(1)
   })
 })

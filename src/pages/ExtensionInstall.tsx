@@ -2,16 +2,22 @@ import { buttonClass } from '../components/buttonClass.ts'
 import CopyButton from '../components/CopyButton.tsx'
 import { SOURCE_NAMES } from '../domain/sources.ts'
 import { zipFiles } from '../domain/zip.ts'
-import { EXTENSION_SHORTCUT, EXTENSION_VERSION, EXTENSION_ZIP_NAME, extensionFiles } from '../extension/extensionFiles.ts'
+import {
+  EXTENSION_SHORTCUT,
+  EXTENSION_VERSION,
+  EXTENSION_ZIP_NAME,
+  extensionFiles,
+  loadRunner,
+} from '../extension/extensionFiles.ts'
 
 /** 확장 프로그램 관리 화면의 주소. 웹 페이지에서는 이 주소로 가는 링크를 걸 수 없어 복사하게 한다. */
 const EXTENSIONS_PAGE = 'chrome://extensions'
 
 /** 지금 열려 있는 이 앱에 맞춘 확장 프로그램을 zip으로 만들어 내려받게 한다. */
-function downloadExtension() {
+async function downloadExtension() {
   // 앱이 놓인 폴더의 주소. 뒤의 #/apply?... 는 빼고, index.html로 열렸어도 폴더까지만 쓴다.
   const appUrl = new URL('./', location.href).href
-  const zip = zipFiles(extensionFiles(appUrl), new Date())
+  const zip = zipFiles(extensionFiles(appUrl, await loadRunner()), new Date())
   const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
   const link = document.createElement('a')
   link.href = url
@@ -27,7 +33,8 @@ function downloadExtension() {
  *
  * 브라우저는 한 사이트의 페이지가 다른 사이트의 페이지를 고치지 못하게 막는다. 그래서 채용 사이트의 칸은
  * 브라우저에 설치한 확장 프로그램만 채울 수 있다. 한 번 설치하면 지원서가 열린 탭에서 확장 프로그램의 아이콘을
- * 누르기만 해도 채워지고, 이 앱 안에 연 지원서는 칸이 보일 때마다 알아서 채워진다.
+ * 누르기만 해도 채워지고(Claude API 키를 넣어 두었으면 Claude가 양식을 읽고 채운다), 이 앱 안에 연 지원서는
+ * 칸이 보일 때마다 알아서 채워진다.
  *
  * update가 참이면 예전 버전을 설치해 둔 사람에게 새 버전으로 바꾸는 방법을 알려 준다.
  */
@@ -39,12 +46,12 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
       </h3>
       <p className="mt-1 text-xs text-stone-600">
         {update
-          ? `새 버전(${EXTENSION_VERSION})부터는 어느 사이트에서든, 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면 저장해 둔 인적사항이 채워집니다. 이 화면을 열어 두지 않아도 됩니다.`
-          : '한 번만 설치하면, 어느 사이트에서든 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르기만 해도 저장해 둔 인적사항이 채워집니다. 이 화면 안에 연 지원서는 칸이 보일 때마다 누르지 않아도 채워집니다. 컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다.'}
+          ? `새 버전(${EXTENSION_VERSION})부터는 어느 사이트에서든, 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면 Claude가 그 페이지의 지원서 양식을 읽고 저장해 둔 인적사항을 알맞은 칸에 넣습니다. Claude API 키를 넣어 두었을 때 그렇게 하고, 키가 없으면 이름이 같은 칸만 채웁니다. 이 화면을 열어 두지 않아도 됩니다.`
+          : '한 번만 설치하면, 어느 사이트에서든 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르기만 해도 저장해 둔 인적사항이 채워집니다. Claude API 키를 넣어 두면 Claude가 그 페이지의 양식을 읽고 알맞은 칸을 찾아 채웁니다. 이 화면 안에 연 지원서는 칸이 보일 때마다 누르지 않아도 채워집니다. 컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다.'}
       </p>
       <ol className="mt-3 list-decimal space-y-3 pl-5">
         <li>
-          <button type="button" onClick={downloadExtension} className={buttonClass.secondary}>
+          <button type="button" onClick={() => void downloadExtension()} className={buttonClass.secondary}>
             확장 프로그램 받기
           </button>
           <span className="mt-1 block">받은 {EXTENSION_ZIP_NAME} 파일의 압축을 풉니다.</span>
@@ -77,8 +84,10 @@ export default function ExtensionInstall({ update = false }: { update?: boolean 
         확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지, 그리고 내가 아이콘을 누른 탭에서만 동작합니다. 아이콘을
         누르지 않은 다른 사이트는 그 사이트의 링크를 이 앱에서 열 때 브라우저가 허용할지 묻고, 허용한 사이트에서만
         동작합니다. 아이콘을 눌렀을 때 이 앱이 닫혀 있어도 채울 수 있도록, 이 앱을 열 때마다 내 정보의 사본을 이
-        브라우저의 확장 프로그램 안에 넣어 둡니다. 사본은 어디로도 보내지 않고, 확장 프로그램을 지우면 같이
-        지워집니다. 브라우저의 공식 스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
+        브라우저의 확장 프로그램 안에 넣어 둡니다. Claude API 키를 넣어 두었으면 그 키의 사본도 같이 넣어 두고,
+        아이콘을 눌렀을 때 확장 프로그램이 그 키로 Claude API(api.anthropic.com)에 지원서 양식의 칸 이름과 선택지,
+        내 정보의 항목 이름과 내용의 종류를 보냅니다. 내 정보의 내용은 어디로도 보내지 않습니다. 사본은 확장
+        프로그램을 지우면 같이 지워집니다. 브라우저의 공식 스토어에 올린 것이 아니라서 개발자 모드로 설치합니다.
       </p>
     </div>
   )

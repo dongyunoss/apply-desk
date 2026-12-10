@@ -6,6 +6,7 @@ import {
   type AgentPages,
   type PagesAnswer,
 } from './domain/agentPages.ts'
+import type { AgentItem } from './domain/agentPrompt.ts'
 import { isFormPage } from './domain/autoFill.ts'
 import type { AutofillEntry } from './domain/autofillPage.ts'
 import { NO_ANSWER, readFillAnswer, type FillAnswer } from './domain/extensionFill.ts'
@@ -24,6 +25,7 @@ import type { PageCommand, PageSnapshot } from './domain/pageAgent.ts'
  *
  * 1.4.0부터는 이 화면을 거치지 않는 길이 하나 더 있다. 사용자가 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면
  * 확장 프로그램이 넣어 둔 내 정보의 사본으로 그 탭을 채운다. 그 사본은 여기서 보낸다(saveProfileCopy).
+ * 1.5.0부터는 그때도 AI 자동입력을 할 수 있도록 Claude API 키의 사본도 여기서 보낸다(saveKeyCopy).
  */
 
 /** 확장 프로그램이 이 화면에 붙어 있으면 그 버전, 없으면 null. */
@@ -121,11 +123,27 @@ export async function allowSite(site: string): Promise<boolean | null> {
  * 지금의 내 정보를 확장 프로그램 안에 사본으로 넣어 둔다(확장 프로그램 1.4.0부터). 넣어 두었으면 true.
  * 사용자가 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면, 이 화면이 닫혀 있어도 그 사본으로 칸을 채운다.
  * 사본은 이 브라우저의 확장 프로그램 저장소에만 있고 어디로도 보내지 않는다. entries가 비어 있으면 넣어 둔 것을 지운다.
+ * agent는 AI 자동입력에 쓸 것이다. 항목의 이름과 종류(items)는 Claude에게 알려 주고, 이름별 내용(values)은 칸에 넣을 때만 쓴다.
  */
-export async function saveProfileCopy(entries: AutofillEntry[]): Promise<boolean> {
-  const answer = await ask('profile', { entries }, TIMEOUT_MS)
-  return typeof answer === 'object' && answer !== null && (answer as { ok?: unknown }).ok === true
+export async function saveProfileCopy(
+  entries: AutofillEntry[],
+  agent: { items: AgentItem[]; values: Record<string, string> },
+): Promise<boolean> {
+  return saved(await ask('profile', { entries, agent }, TIMEOUT_MS))
 }
+
+/**
+ * 지금 넣어 둔 Claude API 키를 확장 프로그램 안에 사본으로 넣어 둔다(확장 프로그램 1.5.0부터). 빈 글이면 넣어 둔 것을 지운다.
+ * 사용자가 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면, 이 화면이 닫혀 있어도 확장 프로그램이 그 키로
+ * Claude에게 양식을 보여 주고 칸을 채운다(AI 자동입력). 사본은 이 브라우저의 확장 프로그램 저장소에만 있고,
+ * 확장 프로그램은 그 키를 Claude API로만 보낸다.
+ */
+export async function saveKeyCopy(apiKey: string): Promise<boolean> {
+  return saved(await ask('key', { apiKey }, TIMEOUT_MS))
+}
+
+const saved = (answer: unknown): boolean =>
+  typeof answer === 'object' && answer !== null && (answer as { ok?: unknown }).ok === true
 
 /**
  * 채용 사이트 페이지의 빈 칸 가운데 이름이 내 정보 항목과 같은 칸을 채워 달라고 확장 프로그램에 요청한다.

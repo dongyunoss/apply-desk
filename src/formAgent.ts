@@ -13,6 +13,8 @@ export const AGENT_MODEL = 'claude-opus-5-5'
 export const MAX_TURNS = 12
 /** 한 번의 자동입력에서 페이지에 하는 일(칸 채우기, 누르기)의 최대 개수 */
 export const MAX_STEPS = 150
+/** 답을 흘려받다가 도구에 넣을 값이 깨져서 왔을 때, 같은 것을 묻는 횟수의 한도 */
+const STREAM_TRIES = 2
 
 /** 진행 상황. 화면에 한 줄씩 보여 준다. */
 export type AgentEvent = AgentProgress
@@ -26,6 +28,11 @@ export interface AgentRequest {
   /** 사용자가 중단을 누르면 멈춘다. */
   signal?: AbortSignal
   onProgress?: (event: AgentEvent) => void
+  /**
+   * 참이면 Claude의 답을 만들어지는 대로 흘려받는다(스트리밍). 확장 프로그램의 배경 스크립트에서 부를 때 쓴다.
+   * 브라우저는 배경 스크립트가 보낸 요청의 답이 30초 안에 오기 시작하지 않으면 그 스크립트를 멈추기 때문이다.
+   */
+  stream?: boolean
   /** 테스트에서 네트워크 대신 쓸 fetch */
   fetch?: typeof globalThis.fetch
 }
@@ -156,17 +163,7 @@ async function converse(request: AgentRequest, Client: typeof Anthropic): Promis
 
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
     request.onProgress?.({ kind: 'thinking', turn })
-    const message = await client.messages.create(
-      {
-        model: AGENT_MODEL,
-        max_tokens: 16000,
-        system: AGENT_SYSTEM_PROMPT,
-        output_config: { effort: 'medium' },
-        tools: TOOLS,
-        messages,
-      },
-      { signal: request.signal },
-    )
+    const message = await ask(client, Client, request, messages)
 
     if (message.stop_reason === 'refusal') {
       throw new AgentError('Claude가 이 양식에는 답하지 않았습니다. 이름이 같은 칸만 채우는 방식으로 채워 보세요.')
@@ -194,6 +191,36 @@ async function converse(request: AgentRequest, Client: typeof Anthropic): Promis
     messages.push({ role: 'user', content: results })
   }
   return { filled: hands.filled(), summary: '', finished: false }
+}
+
+/** Claude에게 한 번 묻고 답을 받는다. */
+async function ask(
+  client: Anthropic,
+  Client: typeof Anthropic,
+  request: AgentRequest,
+  messages: Anthropic.MessageParam[],
+): Promise<Anthropic.Message> {
+  const body = {
+    model: AGENT_MODEL,
+    max_tokens: 16000,
+    system: AGENT_SYSTEM_PROMPT,
+    output_config: { effort: 'medium' as const },
+    messages,
+  }
+  const options = { signal: request.signal }
+  if (!request.stream) return client.messages.create({ ...body, tools: TOOLS }, options)
+
+  // 흘려받을 때는 도구에 넣을 값도 만들어지는 대로 오게 한다. 그 값이 온전한 JSON이 아니면 SDK가 오류를 내는데,
+  // 그때만 같은 것을 한 번 더 묻는다. API가 알려 준 오류(키가 맞지 않음, 요청이 많음, 중단)는 다시 묻지 않는다.
+  // 온전한 JSON이지만 정해 둔 모양이 아닌 값은 Hands.use가 걸러 Claude에게 돌려준다.
+  const tools = TOOLS.map((tool) => ({ ...tool, eager_input_streaming: true }))
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await client.messages.stream({ ...body, tools }, options).finalMessage()
+    } catch (error) {
+      if (error instanceof Client.APIError || attempt >= STREAM_TRIES) throw error
+    }
+  }
 }
 
 /** 도구 호출을 페이지에서 하는 일로 바꿔 시키고, Claude에게 돌려줄 결과를 만든다. */

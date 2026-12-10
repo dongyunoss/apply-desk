@@ -7,6 +7,9 @@
 //    브라우저는 아이콘을 누른 그 탭에만, 그 탭이 다른 사이트로 넘어가기 전까지만 닿게 해 준다(activeTab).
 //    채울 내용은 apply-desk 화면이 열릴 때마다 이 확장 프로그램 안에 넣어 두는 내 정보의 사본이다(chrome.storage.local).
 //    사본은 이 브라우저 안에만 있고 어디로도 보내지 않는다. 확장 프로그램을 지우면 같이 지워진다.
+//    apply-desk에 Claude API 키를 넣어 두었으면 그 키의 사본도 같이 넣어 두고, 이름이 같은 칸만 채우는 대신
+//    Claude가 그 탭의 양식을 보고 알맞은 칸을 골라 채운다(AI 자동입력, runner.js). 이때 Claude API로 가는 것은
+//    양식의 생김새와 내 정보의 항목 이름뿐이고, 항목의 내용은 가지 않는다. 키는 Claude API로만 보낸다.
 //
 // 2. 지원하기 화면에서 채우기: apply-desk의 지원하기 화면이 요청하면, 채용 사이트 페이지에서
 //    빈 칸을 채우는 함수나 양식을 읽고 만지는 함수를 실행하고, 페이지(프레임)마다 한 일을 돌려준다.
@@ -20,15 +23,24 @@
 // fill.js는 이름이 같은 빈 칸을 채우는 함수(self.applyDeskFill)를,
 // agent.js는 양식을 읽고 만지는 함수(self.applyDeskAgent)를 정의한다. 둘 다 apply-desk 앱의 코드에서 만든 파일이다.
 importScripts('fill.js', 'agent.js')
+// runner.js는 AI 자동입력을 돌리는 코드(self.applyDeskRunner)다. apply-desk 앱의 AI 자동입력 코드를 파일 하나로 묶은 것이다.
+// 불러오지 못해도 이름이 같은 칸 채우기는 되도록 따로 불러온다.
+try {
+  importScripts('runner.js')
+} catch {
+  // AI 자동입력 없이 돈다.
+}
 
 const manifest = chrome.runtime.getManifest()
 /** apply-desk 화면의 주소 규칙. bridge.js가 붙는 곳이다. */
 const APP = manifest.content_scripts[0].matches
+/** Claude API의 주소 규칙. 아이콘을 눌러 채울 때 AI 자동입력이 요청을 보내는 곳이고, 채용 사이트가 아니다. */
+const CLAUDE_API = 'https://api.anthropic.com/*'
 /** 처음부터 닿는 채용 사이트(사람인, 잡코리아, 링커리어)의 주소 규칙 */
-const SITES = manifest.host_permissions.filter((pattern) => !APP.includes(pattern))
+const SITES = manifest.host_permissions.filter((pattern) => !APP.includes(pattern) && pattern !== CLAUDE_API)
 const APP_PREFIXES = APP.map((pattern) => pattern.replace(/\*$/, ''))
-/** apply-desk 화면이 있는 사이트. 이 사이트는 채용 사이트로 허용하지 않는다. */
-const APP_HOSTS = APP_PREFIXES.map((prefix) => new URL(prefix).hostname)
+/** apply-desk 화면이 있는 사이트와 Claude API. 이 사이트들은 채용 사이트로 허용하지 않는다. */
+const APP_HOSTS = [...APP_PREFIXES, CLAUDE_API.replace(/\*$/, '')].map((prefix) => new URL(prefix).hostname)
 
 /** 사용자가 허용해 준 사이트의 주소 규칙은 "https://사이트/*" 꼴이다. */
 const MORE_SITE = /^https:\/\/([^/*:]+)\/\*$/
@@ -69,8 +81,12 @@ const sitePattern = (origin) => {
 const POPUP_URL = chrome.runtime.getURL('popup.html')
 /** 내 정보의 사본을 넣어 두는 자리(chrome.storage.local)의 이름 */
 const PROFILE_KEY = 'profile'
+/** Claude API 키의 사본을 넣어 두는 자리(chrome.storage.local)의 이름 */
+const KEY_KEY = 'claude'
 /** 허용받은 뒤 이어서 채울 탭을 적어 두는 자리(chrome.storage.session)의 이름 */
 const PENDING_KEY = 'pending'
+/** AI가 이미 본 칸을 탭별로 적어 두는 자리(chrome.storage.session)의 이름. 뒤에 탭 번호가 붙는다. */
+const SEEN_KEY = 'seen:'
 /** 허용을 청한 뒤 이 시간이 지나면 이어서 채우지 않는다. */
 const PENDING_MS = 120000
 /** 페이지 안에 든 다른 사이트 가운데 허용을 청할 것으로 알려 주는 개수의 한도 */
@@ -85,6 +101,16 @@ const MAX_ENTRIES = 100
 /** 넣어 둘 내 정보 항목 하나의 이름과 내용의 길이 한도 */
 const MAX_LABEL = 200
 const MAX_VALUE = 50000
+/** 넣어 둘 Claude API 키의 길이 한도 */
+const MAX_KEY = 400
+/** AI 자동입력의 진행 상황을 적어 두는 줄 수의 한도 */
+const MAX_LOG = 60
+/** AI가 채우는 동안 배경 스크립트가 멈추지 않게 브라우저에 말을 거는 간격 */
+const KEEP_AWAKE_MS = 20000
+/** Claude에게 알려 주는 내 정보 항목의 종류 */
+const ITEM_KINDS = ['text', 'long_text', 'date', 'year_month', 'phone', 'email']
+/** 아이콘 창이 채워 달라고 청하는 방식. open은 창이 열리면서, again은 다시 채우기를 눌러서, plain은 AI 없이. */
+const MODES = ['open', 'again', 'plain']
 const MAX_NOTE = 300
 const MAX_STEPS = 100
 const STEP_KINDS = ['fill', 'click', 'pick']
@@ -104,6 +130,30 @@ const isStoredEntry = (entry) =>
   entry.value.length <= MAX_VALUE &&
   entry.names.length <= MAX_ENTRIES &&
   entry.names.every((name) => name.length <= MAX_LABEL)
+
+/**
+ * AI 자동입력에 쓸 내 정보의 사본인지 본다. items는 항목의 이름과 내용의 종류(Claude에게 알려 주는 것)이고,
+ * values는 항목 이름별 내용(페이지에 넣을 때만 쓰는 것)이다.
+ */
+const isAgentCopy = (agent) =>
+  agent !== null &&
+  typeof agent === 'object' &&
+  Array.isArray(agent.items) &&
+  agent.items.length <= MAX_ENTRIES &&
+  agent.items.every(
+    (item) =>
+      item !== null &&
+      typeof item === 'object' &&
+      typeof item.name === 'string' &&
+      item.name.length <= MAX_LABEL &&
+      ITEM_KINDS.includes(item.kind),
+  ) &&
+  agent.values !== null &&
+  typeof agent.values === 'object' &&
+  Object.keys(agent.values).length <= MAX_ENTRIES &&
+  Object.entries(agent.values).every(
+    ([name, value]) => name.length <= MAX_LABEL && typeof value === 'string' && value.length <= MAX_VALUE,
+  )
 
 const isStrings = (list) => Array.isArray(list) && list.length <= MAX_ENTRIES && list.every((text) => typeof text === 'string')
 
@@ -184,12 +234,34 @@ const fromPopup = (sender) => !sender.tab && typeof sender.url === 'string' && s
 
 const failure = (error) => ({ ok: false, error: String((error && error.message) || error) })
 
-/** 넣어 둔 내 정보의 사본. 없으면 빈 목록. */
-const storedEntries = async () => {
+/**
+ * 넣어 둔 내 정보의 사본. entries는 이름이 같은 칸을 채울 때, items와 values는 AI 자동입력에 쓴다.
+ * 없으면 모두 비어 있다.
+ */
+const storedCopy = async () => {
   const stored = await chrome.storage.local.get(PROFILE_KEY)
   const profile = stored[PROFILE_KEY]
-  return profile && Array.isArray(profile.entries) ? profile.entries.filter(isEntry) : []
+  const entries = profile && Array.isArray(profile.entries) ? profile.entries.filter(isEntry) : []
+  const agent = profile && isAgentCopy(profile) ? profile : { items: [], values: {} }
+  return { entries, items: agent.items, values: agent.values }
 }
+
+/** 넣어 둔 Claude API 키의 사본. 없으면 빈 글. 이 스크립트 밖으로는 Claude API에만 보낸다. */
+const storedKey = async () => {
+  const stored = await chrome.storage.local.get(KEY_KEY)
+  const key = stored[KEY_KEY]
+  return key && typeof key.apiKey === 'string' ? key.apiKey : ''
+}
+
+/** AI가 이 탭에서 이미 본 칸들 */
+const seenFields = async (tabId) => {
+  const name = `${SEEN_KEY}${tabId}`
+  const stored = await chrome.storage.session.get(name)
+  return Array.isArray(stored[name]) ? stored[name].filter((key) => typeof key === 'string') : []
+}
+
+/** 아이콘 창이 열려 있으면 소식을 전한다. 닫혀 있으면 듣는 곳이 없어 실패하는데, 그대로 둔다. */
+const tellPopup = (message) => chrome.runtime.sendMessage(message).catch(() => {})
 
 /**
  * 페이지 안에서 실행해, 이 페이지에 들어 있는 다른 사이트의 화면(프레임)들을 알아낸다.
@@ -226,20 +298,128 @@ const unreachedSites = async (tabId) => {
 }
 
 /**
- * 아이콘을 눌러 채우기. 넣어 둔 내 정보로 그 탭의 빈 칸 가운데 이름이 같은 칸을 채우고,
+ * 이름이 같은 빈 칸 채우기. 넣어 둔 내 정보로 그 탭의 빈 칸 가운데 이름이 같은 칸을 채우고,
  * 채운 항목의 이름(filled), 닿은 페이지 수(pages), 닿지 못한 다른 사이트(frames)를 돌려준다.
- * 사용자가 아이콘을 누른 탭이 아니면 브라우저가 막으므로 no-access로 끝난다.
+ * app은 그 탭이 apply-desk 화면인지다. 그때는 화면 자체는 두고, 그 안에 열린 채용 사이트 페이지만 채운다.
  */
-const popupFill = async (tabId) => {
-  const entries = await storedEntries()
-  if (entries.length === 0) return { ok: false, error: 'no-profile' }
+const plainFill = async (tabId, app, entries) => {
+  const pages = (await runInTab(tabId, self.applyDeskFill, [entries], !app)).filter(Array.isArray)
+  const frames = await unreachedSites(tabId).catch(() => [])
+  return { ok: true, filled: [...new Set(pages.flat())], pages: pages.length, frames, app }
+}
+
+/** 탭별로 돌고 있는 AI 자동입력. 멈추는 손잡이(controller)와 지금까지의 진행 상황(log)을 적어 둔다. */
+const runs = new Map()
+
+/**
+ * AI 자동입력을 시작한다. Claude가 그 탭의 양식을 보고 내 정보를 알맞은 칸에 넣는다. 끝나기를 기다리지 않는다.
+ * 아이콘 창이 닫혀도 끝까지 하고, 끝나면 채운 페이지 위에 무엇을 채웠는지 잠깐 띄운다.
+ * 아이콘 창이 열려 있으면 진행 상황(popup-progress)과 결과(popup-result)를 전한다.
+ * Claude가 끝내지 못했으면(키가 맞지 않음, 연결이 안 됨 등) 이름이 같은 빈 칸이라도 채운다.
+ */
+const startAgent = (tabId, app, copy, apiKey) => {
+  const run = { controller: new AbortController(), log: [] }
+  runs.set(tabId, run)
+  // 브라우저는 30초 동안 아무 일도 없으면 배경 스크립트를 멈춘다. 채우는 동안에는 깨어 있게 한다.
+  const awake = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => {}), KEEP_AWAKE_MS)
+  const frames = (command) => runInTab(tabId, self.applyDeskAgent, [command], !app)
+  const look = () => frames({ kind: 'look', secrets: Object.values(copy.values) })
+
+  const work = async () => {
+    const outcome = await self.applyDeskRunner.run({
+      apiKey,
+      items: copy.items,
+      // 항목의 내용은 페이지에 넣을 때만 쓴다. Claude에게는 항목 이름만 간다.
+      values: copy.values,
+      frames,
+      signal: run.controller.signal,
+      onLine: (line) => {
+        run.log.push(line)
+        if (run.log.length > MAX_LOG) run.log.shift()
+        void tellPopup({ kind: 'popup-progress', tabId, line })
+      },
+    })
+    if (outcome.filled.length > 0) {
+      await frames({ kind: 'tell', text: self.applyDeskRunner.note(outcome.filled) }).catch(() => {})
+    }
+    // 지금 보이는 칸을 본 것으로 적어 둔다. 아이콘 창을 다시 열 때 같은 칸 때문에 Claude를 또 부르지 않는다.
+    await look()
+      .then(async (looked) =>
+        chrome.storage.session.set({
+          [`${SEEN_KEY}${tabId}`]: self.applyDeskRunner.remember(looked, await seenFields(tabId)),
+        }),
+      )
+      .catch(() => {})
+
+    if (outcome.ok || run.controller.signal.aborted) {
+      const sites = await unreachedSites(tabId).catch(() => [])
+      return {
+        ok: true,
+        filled: outcome.filled,
+        frames: sites,
+        app,
+        ai: { state: outcome.ok ? 'done' : 'stopped', text: outcome.text, summary: outcome.summary },
+      }
+    }
+    const plain = await plainFill(tabId, app, copy.entries).catch(() => ({ filled: [], frames: [] }))
+    return {
+      ok: true,
+      filled: [...new Set([...outcome.filled, ...plain.filled])],
+      frames: plain.frames,
+      app,
+      ai: { state: 'failed', text: outcome.text, summary: '', plain: plain.filled },
+    }
+  }
+
+  void work()
+    .catch((error) => failure(error))
+    .then((answer) => {
+      clearInterval(awake)
+      runs.delete(tabId)
+      void tellPopup({ kind: 'popup-result', tabId, answer })
+    })
+}
+
+/**
+ * 아이콘을 눌러 채우기. 사용자가 아이콘을 누른 탭이 아니면 브라우저가 막으므로 no-access로 끝난다.
+ *
+ * Claude API 키의 사본이 있으면 AI 자동입력을 시작하고 { running: true }로 답한다. 결과는 끝난 뒤 popup-result로 전한다.
+ * 키가 없거나 채울 만한 빈 칸이 없으면 이름이 같은 빈 칸만 채우고 그 결과로 답한다(aiOn은 키가 있는지,
+ * seen은 빈 칸이 있는데도 AI가 이미 본 칸뿐이라 Claude를 부르지 않았는지).
+ *
+ * mode는 누가 청했는지다. 아이콘 창이 열리면서 청한 것(open)이면 AI가 아직 본 적 없는 빈 칸이 있을 때만 Claude를 부른다.
+ * 창을 열 때마다 API 사용료가 들지 않게 하려는 것이다. 다시 채우기를 누른 것(again)이면 빈 칸이 있기만 하면 부른다.
+ * plain이면 AI 없이 이름이 같은 칸만 채운다.
+ */
+const popupFill = async (tabId, mode) => {
+  const copy = await storedCopy()
+  if (copy.entries.length === 0) return { ok: false, error: 'no-profile' }
+  const running = runs.get(tabId)
+  if (running) return { ok: true, running: true, log: [...running.log] }
   try {
     const tab = await chrome.tabs.get(tabId)
     // apply-desk 화면에서 누르면 화면 자체는 두고, 그 안에 열린 채용 사이트 페이지만 채운다.
     const app = isAppUrl(tab.url)
-    const pages = (await runInTab(tabId, self.applyDeskFill, [entries], !app)).filter(Array.isArray)
-    const frames = await unreachedSites(tabId).catch(() => [])
-    return { ok: true, filled: [...new Set(pages.flat())], pages: pages.length, frames, app }
+    const apiKey = await storedKey()
+    const aiOn = apiKey !== '' && copy.items.length > 0 && self.applyDeskRunner !== undefined
+    let seen = false
+    if (aiOn && mode !== 'plain') {
+      const looked = await runInTab(
+        tabId,
+        self.applyDeskAgent,
+        [{ kind: 'look', secrets: Object.values(copy.values) }],
+        !app,
+      )
+      // 비어 있는 지원서 칸의 수와, 그 가운데 AI가 아직 본 적 없는 칸의 수
+      const blank = self.applyDeskRunner.fresh(looked, [])
+      const fresh = mode === 'again' ? blank : self.applyDeskRunner.fresh(looked, await seenFields(tabId))
+      if (fresh > 0) {
+        startAgent(tabId, app, copy, apiKey)
+        return { ok: true, running: true, log: [] }
+      }
+      seen = blank > 0
+    }
+    return { ...(await plainFill(tabId, app, copy.entries)), aiOn, seen }
   } catch {
     return { ok: false, error: 'no-access' }
   }
@@ -255,8 +435,8 @@ const fillPending = async () => {
   if (!pending) return
   await chrome.storage.session.remove(PENDING_KEY)
   if (typeof pending.tabId !== 'number' || Date.now() - pending.at > PENDING_MS) return
-  const answer = await popupFill(pending.tabId)
-  chrome.runtime.sendMessage({ kind: 'popup-result', answer }).catch(() => {})
+  const answer = await popupFill(pending.tabId, 'open')
+  void tellPopup({ kind: 'popup-result', tabId: pending.tabId, answer })
 }
 
 /** 열려 있는 apply-desk 화면들에 알림을 전한다. 알림에는 이름만 있고 내용은 없다. */
@@ -331,6 +511,12 @@ chrome.permissions.onAdded.addListener((added) => {
     .then(() => tellApp('access-changed'))
   void fillPending().catch(() => {})
 })
+// 탭이 닫히면 그 탭에서 돌던 AI 자동입력을 멈추고, 그 탭에서 본 칸을 적어 둔 것을 지운다.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const running = runs.get(tabId)
+  if (running) running.controller.abort()
+  void chrome.storage.session.remove(`${SEEN_KEY}${tabId}`).catch(() => {})
+})
 chrome.permissions.onRemoved.addListener(() => {
   void syncWatch().then(() => tellApp('access-changed'))
 })
@@ -345,8 +531,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         respond({ ok: false, error: 'bad-request' })
         return
       }
-      popupFill(message.tabId).then(respond, (error) => respond(failure(error)))
+      popupFill(message.tabId, MODES.includes(message.mode) ? message.mode : 'open').then(respond, (error) =>
+        respond(failure(error)),
+      )
       return true
+    }
+    // AI 자동입력을 중단한다. 그때까지 채운 칸은 그대로 둔다.
+    if (message.kind === 'popup-stop') {
+      const running = typeof message.tabId === 'number' ? runs.get(message.tabId) : undefined
+      if (running) running.controller.abort()
+      respond({ ok: true, stopped: running !== undefined })
+      return
     }
     // 페이지 안의 다른 사이트를 허용받으면 이어서 채울 탭을 적어 둔다. tabId가 null이면 지운다.
     if (message.kind === 'popup-pending') {
@@ -407,7 +602,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // 내용이 있는 항목이 하나도 없으면 넣어 둔 것을 지운다.
   if (message.kind === 'profile') {
     const entries = message.entries
-    if (!Array.isArray(entries) || entries.length > MAX_ENTRIES || !entries.every(isStoredEntry)) {
+    // agent는 AI 자동입력에 쓸 것(항목의 이름과 종류, 이름별 내용)이다. 보내지 않았으면 이름이 같은 칸 채우기만 된다.
+    const agent = message.agent === undefined ? { items: [], values: {} } : message.agent
+    if (!Array.isArray(entries) || entries.length > MAX_ENTRIES || !entries.every(isStoredEntry) || !isAgentCopy(agent)) {
       respond({ ok: false, error: 'bad-request' })
       return
     }
@@ -417,11 +614,32 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         : chrome.storage.local.set({
             [PROFILE_KEY]: {
               entries: entries.map(({ label, names, value }) => ({ label, names, value })),
+              items: agent.items.map(({ name, kind }) => ({ name, kind })),
+              values: { ...agent.values },
               savedAt: Date.now(),
             },
           })
     done.then(
       () => respond({ ok: true, saved: entries.length }),
+      (error) => respond(failure(error)),
+    )
+    return true
+  }
+
+  // 화면이 열릴 때와 Claude API 키를 넣거나 지울 때마다 보내는 키의 사본. 아이콘을 눌러 채울 때 AI 자동입력에 쓴다.
+  // 빈 글이면 넣어 둔 것을 지운다. 키는 이 브라우저의 확장 프로그램 저장소에만 두고, Claude API로만 보낸다.
+  if (message.kind === 'key') {
+    const apiKey = message.apiKey
+    if (typeof apiKey !== 'string' || apiKey.length > MAX_KEY || /\s/.test(apiKey)) {
+      respond({ ok: false, error: 'bad-request' })
+      return
+    }
+    const done =
+      apiKey === ''
+        ? chrome.storage.local.remove(KEY_KEY)
+        : chrome.storage.local.set({ [KEY_KEY]: { apiKey, savedAt: Date.now() } })
+    done.then(
+      () => respond({ ok: true, saved: apiKey !== '' }),
       (error) => respond(failure(error)),
     )
     return true

@@ -1,5 +1,6 @@
 import ApiKeyBox from '../components/ApiKeyBox.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
+import { ICON_AI_EXTENSION_VERSION } from '../extension/extensionFiles.ts'
 
 interface AgentBoxProps {
   /** 저장된 Claude API 키. 없으면 빈 글 */
@@ -70,7 +71,9 @@ export default function AgentBox({
         <ApiKeyBox apiKey={apiKey} locked={running} id="agent-api-key">
           이 브라우저에만 저장하고, AI 자동입력을 할 때 Claude API(Anthropic)로만 보냅니다. AI가 채울 때마다 내
           계정에 API 사용료가 듭니다. Claude로 보내는 것은 지원서 양식의 칸 이름과 선택지, 내 정보의 항목 이름과
-          내용의 종류(날짜, 전화번호 같은 것)입니다. 내 정보의 내용은 보내지 않습니다.
+          내용의 종류(날짜, 전화번호 같은 것)입니다. 내 정보의 내용은 보내지 않습니다. 확장 프로그램 {ICON_AI_EXTENSION_VERSION}
+          부터는 다른 탭에서 아이콘을 눌러 채울 때도 AI가 채울 수 있도록, 키의 사본을 이 브라우저의 확장 프로그램
+          안에도 넣어 둡니다. 여기서 키를 지우면 그 사본도 지워집니다.
         </ApiKeyBox>
       )}
 

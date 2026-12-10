@@ -56,6 +56,25 @@
         background: #fffbeb;
         color: #78350f;
       }
+      #log {
+        max-height: 132px;
+        margin: 8px 0 0;
+        padding: 0 0 0 20px;
+        overflow-y: auto;
+        color: #57534e;
+        font-size: 12px;
+      }
+      #summary {
+        max-height: 140px;
+        margin-top: 8px;
+        padding: 6px 8px;
+        overflow-y: auto;
+        border-left: 3px solid #d6d3d1;
+        background: #fafaf9;
+        color: #44403c;
+        font-size: 12px;
+        white-space: pre-wrap;
+      }
       #frames,
       #empty {
         margin-top: 10px;
@@ -80,8 +99,17 @@
         opacity: 0.5;
         cursor: default;
       }
-      #fill {
+      #fill,
+      #stop {
         width: 100%;
+      }
+      #stop {
+        background: #fff;
+        color: #1c1917;
+      }
+      #plain {
+        display: block;
+        margin: 8px auto 0;
       }
       button.plain {
         margin: 0;
@@ -126,6 +154,9 @@
   <body>
     <h1>apply-desk 자동입력</h1>
     <p id="status" role="status" data-tone="busy">내 정보를 불러오는 중입니다…</p>
+    <ol id="log" aria-label="AI 자동입력이 한 일" hidden></ol>
+    <p id="summary" hidden></p>
+    <button type="button" id="stop" hidden>중단</button>
 
     <div id="frames" hidden>
       <p id="frames-text"></p>
@@ -141,6 +172,7 @@
     </div>
 
     <button type="button" id="fill" hidden>이 페이지 다시 채우기</button>
+    <button type="button" id="plain" class="plain" hidden>AI 없이 이름이 같은 칸만 채우기</button>
 
     <section id="profile" hidden>
       <h2>
@@ -151,7 +183,10 @@
     </section>
 
     <p id="foot">
-      이름이 내 정보 항목과 같은 빈 칸만 채웁니다. 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
+      <span id="how">
+        이름이 내 정보 항목과 같은 빈 칸만 채웁니다. 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
+        apply-desk에 Claude API 키를 넣어 두면 AI가 양식을 읽고, 이름이 다른 칸과 골라 넣는 칸까지 채웁니다.
+      </span>
       <span id="shortcut"></span>
     </p>
     <script src="popup.js"></script>

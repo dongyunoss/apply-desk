@@ -52,6 +52,10 @@ export function agentLogLine(event: AgentProgress): string {
   }
 }
 
+/** 채운 뒤 채용 사이트 페이지 위에 잠깐 띄우는 말. 내 정보의 내용은 담지 않는다. */
+export const pageNote = (filled: string[]) =>
+  `apply-desk 자동입력: ${filled.join(', ')} 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.`
+
 interface Outcome {
   filled: string[]
   finished: boolean

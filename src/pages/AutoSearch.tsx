@@ -9,6 +9,7 @@ import { loadApiKey, savePostings } from '../db.ts'
 import { COLLECTED_AT, countCollected, findCollected } from '../domain/collected.ts'
 import { CATEGORY_EXAMPLES } from '../domain/searchPrompt.ts'
 import { SOURCE_NAMES } from '../domain/sources.ts'
+import { ICON_AI_EXTENSION_VERSION } from '../extension/extensionFiles.ts'
 import { CollectError, collectPostings, RELAY } from '../liveCollect.ts'
 import { searchPostings, type SearchProgress } from '../postingSearch.ts'
 import type { SearchArrival } from './AnswersPage.tsx'
@@ -226,7 +227,9 @@ function LiveSearch({ category }: { category: string }) {
       {apiKey !== undefined && (
         <ApiKeyBox apiKey={apiKey} locked={searching}>
           이 브라우저에만 저장하고, 공고를 찾을 때 Claude API(Anthropic)로만 보냅니다. 찾을 때마다 내 계정에 API
-          사용료가 듭니다. 보내는 내용은 분야뿐이고, 내 정보와 답안은 보내지 않습니다.
+          사용료가 듭니다. 보내는 내용은 분야뿐이고, 내 정보와 답안은 보내지 않습니다. 자동입력 확장 프로그램(
+          {ICON_AI_EXTENSION_VERSION}부터)을 설치해 두었으면 이 키는 지원서의 AI 자동입력에도 쓰이고, 그때를 위해 키의
+          사본이 이 브라우저의 확장 프로그램 안에도 들어갑니다. 키를 지우면 그 사본도 지워집니다.
         </ApiKeyBox>
       )}
 

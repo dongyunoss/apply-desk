@@ -10,7 +10,7 @@ import popup from './popup.js?raw'
 import watch from './watch.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.4.0'
+export const EXTENSION_VERSION = '1.5.0'
 
 /** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
 export const AGENT_EXTENSION_VERSION = '1.1.0'
@@ -32,6 +32,15 @@ export const SITES_EXTENSION_VERSION = '1.3.0'
  * 그러려고 내 정보의 사본을 확장 프로그램 안에 넣어 둔다.
  */
 export const POPUP_EXTENSION_VERSION = '1.4.0'
+
+/**
+ * 아이콘을 눌러 채울 때도 AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이 버전부터 확장 프로그램이
+ * 스스로 Claude에게 그 탭의 양식을 보여 주고 칸을 채운다. 그러려고 Claude API 키의 사본을 확장 프로그램 안에 넣어 둔다.
+ */
+export const ICON_AI_EXTENSION_VERSION = '1.5.0'
+
+/** 확장 프로그램이 AI 자동입력을 할 때 요청을 보내는 곳(Claude API)의 주소 규칙 */
+export const CLAUDE_API_PATTERN = 'https://api.anthropic.com/*'
 
 /**
  * 아이콘을 누르는 대신 쓰는 단축키. 브라우저나 다른 확장 프로그램이 이미 쓰는 키면 브라우저가 정해 주지 않는다
@@ -64,17 +73,28 @@ function appPattern(appUrl: string): string {
 }
 
 /**
- * 자동입력 확장 프로그램의 파일들을 만든다. appUrl은 이 앱이 열려 있는 주소(끝이 /인 폴더 주소)다.
+ * 확장 프로그램 안에서 AI 자동입력을 돌리는 스크립트(runner.js)의 글자를 가져온다.
+ * 앱의 AI 자동입력 코드와 Claude SDK를 파일 하나로 묶은 것이라 크다. 확장 프로그램을 받을 때만 내려받는다.
+ */
+export async function loadRunner(): Promise<string> {
+  return (await import('./runner.ts?iife')).default
+}
+
+/**
+ * 자동입력 확장 프로그램의 파일들을 만든다. appUrl은 이 앱이 열려 있는 주소(끝이 /인 폴더 주소)이고,
+ * runner는 loadRunner가 돌려준 글자다.
  *
  * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서 동작한다.
  * 다른 https 사이트는 사용자가 하나씩 허용해야 닿는다(optional_host_permissions). 설치만으로는 닿지 않는다.
  * 그 밖에는 사용자가 아이콘(또는 단축키)을 누른 탭에만, 그때만 닿는다(activeTab). 아이콘을 누르면 뜨는 창(popup.html)이
  * 그 탭을 채워 달라고 한다. 채울 내용인 내 정보의 사본을 넣어 두려고 storage 권한을 받는다.
+ * 아이콘을 눌러 채울 때 AI 자동입력을 하려면 확장 프로그램이 Claude API를 불러야 해서, 그 주소(api.anthropic.com)에도 닿게 한다.
+ * 그 일은 runner.js가 한다. 앱의 AI 자동입력 코드(src/formAgent.ts)를 묶은 것이다.
  * 채용 사이트 페이지에는 적는 칸이 새로 보였는지만 알리는 watch.js가 붙는다.
  * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를, AI 자동입력이 양식을 읽고 만지는 코드는
  * agentOnPage를 글자 그대로 담는다.
  */
-export function extensionFiles(appUrl: string): ZipEntry[] {
+export function extensionFiles(appUrl: string, runner: string): ZipEntry[] {
   const app = appPattern(appUrl)
   const sites = SOURCE_DOMAINS.map((domain) => `https://*.${domain}/*`)
   const manifest = {
@@ -88,7 +108,8 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     icons: { 128: 'icon.png' },
     // activeTab: 사용자가 아이콘을 누른 탭에만 닿는다. storage: 내 정보의 사본을 이 브라우저 안에 넣어 둔다.
     permissions: ['scripting', 'activeTab', 'storage'],
-    host_permissions: [app, ...sites],
+    // 마지막은 Claude API다. 아이콘을 눌러 채울 때 AI 자동입력이 여기로 요청을 보낸다. 채용 사이트가 아니다.
+    host_permissions: [app, ...sites, CLAUDE_API_PATTERN],
     // 다른 사이트는 지원하기 화면에서 그 사이트를 열 때 브라우저가 묻고, 허용한 사이트에만 닿는다.
     optional_host_permissions: ['https://*/*'],
     background: { service_worker: 'background.js' },
@@ -136,6 +157,10 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     { name: 'popup.js', text: popup },
     { name: 'fill.js', text: fill },
     { name: 'agent.js', text: agent },
+    {
+      name: 'runner.js',
+      text: `// apply-desk 앱의 AI 자동입력 코드(src/extension/runner.ts, src/formAgent.ts)와 Claude SDK를 파일 하나로 묶은 것.\n// 배경 스크립트(background.js)가 불러 쓴다. Claude API(api.anthropic.com)로만 요청을 보낸다.\n${runner}\n`,
+    },
     { name: 'icon.png', bytes: iconPng() },
   ]
 }

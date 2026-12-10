@@ -5,7 +5,7 @@ import { buttonClass } from '../components/buttonClass.ts'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { db, loadApiKey, loadAutoFill, loadProfile, saveAutoFill, type SavedPosting } from '../db.ts'
-import { agentFailure, agentLogLine, agentNotice } from '../domain/agentNotice.ts'
+import { agentFailure, agentLogLine, agentNotice, pageNote } from '../domain/agentNotice.ts'
 import { agentItems } from '../domain/agentPrompt.ts'
 import { AI_MIN_FIELDS, freshFields, MAX_AUTO_AI_RUNS, rememberFields } from '../domain/autoFill.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
@@ -16,6 +16,7 @@ import { canEmbed, otherSite, SOURCE_NAMES, sourceName } from '../domain/sources
 import {
   AGENT_EXTENSION_VERSION,
   AUTO_EXTENSION_VERSION,
+  ICON_AI_EXTENSION_VERSION,
   POPUP_EXTENSION_VERSION,
   SITES_EXTENSION_VERSION,
   versionAtLeast,
@@ -53,10 +54,6 @@ const FRAME_ALLOWS =
  */
 const NEEDS_EXTENSION =
   '채용 사이트의 칸은 브라우저가 막고 있어 이 앱만으로는 채울 수 없습니다. 아래의 자동입력 확장 프로그램을 한 번 설치하면, 그 뒤로는 지원서 칸이 보일 때마다 알아서 채워집니다. 다른 탭에 연 지원서는 확장 프로그램의 아이콘을 누르면 채워집니다.'
-
-/** 채운 뒤 채용 사이트 페이지 위에 잠깐 띄우는 말. 내 정보의 내용은 담지 않는다. */
-const pageNote = (filled: string[]) =>
-  `apply-desk 자동입력: ${filled.join(', ')} 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.`
 
 /**
  * 지원하기 화면. 왼쪽에 공고가 올라온 채용 사이트의 페이지를 앱 안에서 열고, 오른쪽에 저장된 인적사항을 둔다.
@@ -163,6 +160,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
   const sitesReady = extension !== null && versionAtLeast(extension, SITES_EXTENSION_VERSION)
   // 1.4.0부터는 지원서가 열린 탭에서 확장 프로그램의 아이콘을 누르면 어느 사이트든 채운다.
   const popupReady = extension !== null && versionAtLeast(extension, POPUP_EXTENSION_VERSION)
+  // 1.5.0부터는 아이콘을 눌러 채울 때도, 키를 넣어 두었으면 Claude가 양식을 읽고 채운다.
+  const iconAiReady = extension !== null && versionAtLeast(extension, ICON_AI_EXTENSION_VERSION)
   // 다른 사이트를 채워도 된다고 허용받았는지. null은 아직 모름, asked는 방금 물었는데 사용자가 거절했거나 묻지 못한 것이다.
   const [access, setAccess] = useState<{ allowed: boolean | null; asked: 'denied' | 'failed' | null }>({
     allowed: null,
@@ -539,7 +538,11 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                   : '이름이 내 정보 항목과 같은 빈 칸을 채웁니다.'}{' '}
                 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
                 {popupReady &&
-                  ' 다른 탭에 연 지원서는 어느 사이트든, 그 탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 채워집니다.'}
+                  (!iconAiReady
+                    ? ' 다른 탭에 연 지원서는 어느 사이트든, 그 탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 채워집니다.'
+                    : apiKey !== ''
+                      ? ' 다른 탭에 연 지원서는 어느 사이트든, 그 탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 Claude가 그 페이지의 양식을 읽고 채웁니다. 이 화면을 열어 두지 않아도 됩니다.'
+                      : ' 다른 탭에 연 지원서는 어느 사이트든, 그 탭에서 브라우저의 apply-desk 자동입력 아이콘을 누르면 이름이 같은 칸이 채워집니다. Claude API 키를 넣어 두면 그때도 Claude가 양식을 읽고 채웁니다.')}
               </p>
               <AgentBox
                 apiKey={apiKey}
@@ -551,7 +554,7 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 onPlainFill={() => void fillNow(false)}
                 plainBlocked={blocked !== null}
               />
-              {!popupReady && <ExtensionInstall update />}
+              {!iconAiReady && <ExtensionInstall update />}
             </>
           )}
         </ProfilePanel>

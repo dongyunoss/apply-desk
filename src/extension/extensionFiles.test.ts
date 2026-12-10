@@ -1,27 +1,37 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import type { PageAnswer, PageCommand } from '../domain/pageAgent.ts'
+import type { ProfileItem } from '../domain/profile.ts'
+import { AGENT_MODEL } from '../formAgent.ts'
+import { streamedReply, type ReplyBlock } from '../testing/streamedReply.ts'
 import {
   AGENT_EXTENSION_VERSION,
   AUTO_EXTENSION_VERSION,
   EXTENSION_SHORTCUT,
   EXTENSION_VERSION,
   extensionFiles,
+  ICON_AI_EXTENSION_VERSION,
+  loadRunner,
   POPUP_EXTENSION_VERSION,
   SITES_EXTENSION_VERSION,
   versionAtLeast,
 } from './extensionFiles.ts'
 
-const file = (name: string, appUrl = 'https://dongyunoss.github.io/apply-desk/') => {
-  const found = extensionFiles(appUrl).find((entry) => entry.name === name)
+/** 확장 프로그램 안에서 AI 자동입력을 돌리는 스크립트. 앱의 코드와 Claude SDK를 묶은 실제 파일이다. */
+const RUNNER = await loadRunner()
+const files = (appUrl = 'https://dongyunoss.github.io/apply-desk/') => extensionFiles(appUrl, RUNNER)
+
+const file = (name: string, appUrl?: string) => {
+  const found = files(appUrl).find((entry) => entry.name === name)
   if (found === undefined || !('text' in found)) throw new Error(`${name} 파일이 없습니다`)
   return found.text
 }
 
 describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
-  it('파일 아홉 개를 만든다', () => {
-    expect(extensionFiles('https://dongyunoss.github.io/apply-desk/').map((entry) => entry.name)).toEqual([
+  it('파일 열 개를 만든다', () => {
+    expect(files().map((entry) => entry.name)).toEqual([
       'manifest.json',
       'background.js',
       'bridge.js',
@@ -30,19 +40,20 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
       'popup.js',
       'fill.js',
       'agent.js',
+      'runner.js',
       'icon.png',
     ])
   })
 
   it('아이콘은 PNG 그림이다', () => {
-    const icon = extensionFiles('https://dongyunoss.github.io/apply-desk/').find((entry) => entry.name === 'icon.png')
+    const icon = files().find((entry) => entry.name === 'icon.png')
     if (icon === undefined || !('bytes' in icon)) throw new Error('icon.png가 없습니다')
     expect([...icon.bytes.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     // 너비와 높이는 128
     expect([...icon.bytes.slice(16, 24)]).toEqual([0, 0, 0, 128, 0, 0, 0, 128])
   })
 
-  it('설치하면 이 앱 화면과 세 채용 사이트에서만 동작한다. 권한은 스크립트 실행, 누른 탭에 닿기, 사본 넣어 두기만 받는다', () => {
+  it('설치하면 이 앱 화면과 세 채용 사이트에서만 동작한다. 그 밖에는 Claude API에만 요청을 보낼 수 있다. 권한은 스크립트 실행, 누른 탭에 닿기, 사본 넣어 두기만 받는다', () => {
     const manifest = JSON.parse(file('manifest.json'))
     expect(manifest.manifest_version).toBe(3)
     expect(manifest.version).toBe(EXTENSION_VERSION)
@@ -52,6 +63,8 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
       'https://*.saramin.co.kr/*',
       'https://*.jobkorea.co.kr/*',
       'https://*.linkareer.com/*',
+      // AI 자동입력이 요청을 보내는 곳. 페이지에 붙는 스크립트는 여기에 붙지 않는다.
+      'https://api.anthropic.com/*',
     ])
     expect(manifest.content_scripts).toEqual([
       { matches: ['https://dongyunoss.github.io/apply-desk/*'], js: ['bridge.js'], run_at: 'document_start' },
@@ -106,6 +119,33 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
     expect(file('popup.js')).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource/)
     expect(file('background.js')).not.toMatch(/fetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource/)
   })
+
+  it('바깥으로 요청을 보내는 파일은 runner.js뿐이고, 보내는 곳은 Claude API뿐이다', () => {
+    const network = /fetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource/
+    for (const name of ['background.js', 'bridge.js', 'watch.js', 'popup.js', 'fill.js', 'agent.js']) {
+      expect(file(name), name).not.toMatch(network)
+    }
+    const runner = file('runner.js')
+    expect(runner).toContain('var applyDeskRunner=')
+    // SDK가 요청을 보내는 주소는 하나다. 다른 주소는 오류 문장에 적힌 안내 링크뿐이다.
+    expect(runner.match(/baseURL:[^,;]{0,80}/g)?.some((found) => found.includes('https://api.anthropic.com'))).toBe(true)
+    const hosts = [...new Set(runner.match(/https?:\/\/[A-Za-z0-9.-]+/g))].sort()
+    expect(hosts).toEqual([
+      'http://json-schema.org',
+      'https://api.anthropic.com',
+      'https://docs.anthropic.com',
+      'https://docs.expo.dev',
+      'https://json-schema.org',
+      'https://platform.claude.com',
+    ])
+    // 확장 프로그램의 기능(chrome.*)은 쓰지 않는다. 탭을 읽고 만지는 일과 키를 꺼내는 일은 배경 스크립트가 한다.
+    expect(runner).not.toMatch(/chrome\.(storage|tabs|scripting|runtime|permissions)/)
+    expect(runner).not.toMatch(/XMLHttpRequest|WebSocket|sendBeacon|EventSource|importScripts/)
+  })
+
+  it('배경 스크립트는 runner.js를 불러오지 못해도 돌아간다', () => {
+    expect(file('background.js')).toContain("try {\n  importScripts('runner.js')\n} catch {")
+  })
 })
 
 describe('extensionFiles: 화면과 주고받는 말', () => {
@@ -145,19 +185,37 @@ describe('extensionFiles: 화면과 주고받는 말', () => {
 
   it('내 정보의 사본을 넣어 두는 말과, 아이콘 창이 쓰는 말도 같다', () => {
     const bridge = file('bridge.js')
-    expect(bridge).toContain("'profile-request': { result: 'profile-result'")
+    expect(bridge).toContain("'profile-request': {\n    result: 'profile-result'")
     expect(bridge).toContain("kind: 'profile', entries: message.entries")
     const background = file('background.js')
     expect(background).toContain("message.kind === 'profile'")
     expect(background).toContain("message.kind === 'popup-fill'")
     expect(background).toContain("message.kind === 'popup-pending'")
-    expect(background).toContain("kind: 'popup-result', answer")
+    expect(background).toContain("kind: 'popup-result', tabId, answer")
+    expect(background).toContain("kind: 'popup-progress', tabId, line")
+    expect(background).toContain("message.kind === 'popup-stop'")
     const popup = file('popup.js')
     expect(popup).toContain("kind: 'popup-fill', tabId")
     expect(popup).toContain("kind: 'popup-pending', tabId")
     expect(popup).toContain("message.kind === 'popup-result'")
+    expect(popup).toContain("message.kind === 'popup-progress'")
+    expect(popup).toContain("kind: 'popup-stop', tabId")
     expect(popup).toContain("chrome.storage.local.get('profile')")
     expect(background).toContain("const PROFILE_KEY = 'profile'")
+  })
+
+  it('Claude API 키의 사본을 넣어 두는 말도 같다. 아이콘 창은 그 사본을 읽지 않는다', () => {
+    const bridge = file('bridge.js')
+    expect(bridge).toContain("'key-request': { result: 'key-result'")
+    expect(bridge).toContain("kind: 'key', apiKey: message.apiKey")
+    expect(bridge).toContain("kind: 'profile', entries: message.entries, agent: message.agent")
+    const background = file('background.js')
+    expect(background).toContain("message.kind === 'key'")
+    expect(background).toContain("const KEY_KEY = 'claude'")
+    expect(file('popup.js')).not.toMatch(/apiKey|'claude'/)
+    // 화면에 붙는 스크립트와 채용 사이트에 붙는 스크립트는 넣어 둔 것을 읽지 않는다.
+    expect(bridge).not.toContain('chrome.storage')
+    expect(file('watch.js')).not.toContain('chrome.storage')
   })
 
   it('화면 자신이 보낸 요청만 받는다', () => {
@@ -255,6 +313,197 @@ describe('agent.js: AI 자동입력이 채용 사이트 페이지 안에서 돌�
   })
 })
 
+describe('runner.js: 확장 프로그램 안에서 AI 자동입력을 돌리는 코드 (묶은 파일 그대로)', () => {
+  interface Outcome {
+    ok: boolean
+    filled: string[]
+    text: string
+    summary: string
+  }
+  interface Runner {
+    fresh(frames: unknown[], seen: string[]): number
+    remember(frames: unknown[], seen: string[]): string[]
+    note(filled: string[]): string
+    run(request: Record<string, unknown>): Promise<Outcome>
+  }
+  /** 내 정보. 모두 가상의 값이다. */
+  const profile: ProfileItem[] = [
+    { id: 'name', label: '성명', type: 'short', value: '김가상' },
+    { id: 'phone', label: '연락처', type: 'short', value: '010-1234-5678' },
+  ]
+  const { items, values } = agentItems(profile)
+  const FORM =
+    '<form><label for="n">지원자명</label><input id="n">' +
+    '<label for="p1">휴대폰</label><input id="p1" maxlength="3"><input id="p2" maxlength="4" aria-label="휴대폰 가운데"></form>'
+
+  /** 글자를 코드로 바꿔 실행한 횟수. 확장 프로그램의 배경 스크립트에서는 브라우저가 이것을 막는다. */
+  let compiled = 0
+  const watched = new Proxy(Function, {
+    apply: (target, self, args) => (compiled++, Reflect.apply(target, self, args)),
+    construct: (target, args) => (compiled++, Reflect.construct(target, args)),
+  })
+  /** runner.js를 배경 스크립트가 하듯 실행해 applyDeskRunner를 꺼낸다. */
+  const runner: Runner = new Function('Function', `${file('runner.js')}\nreturn applyDeskRunner`)(watched)
+
+  /** 지금 화면(document)을 지원서가 열린 탭으로 삼아, agent.js로 읽고 만진다. 배경 스크립트가 건네는 frames와 같다. */
+  const tab = () => {
+    const self: { applyDeskAgent?: (command: PageCommand, withTop?: boolean) => Promise<PageAnswer> | null } = {}
+    new Function('self', 'window', file('agent.js'))(self, window)
+    const commands: PageCommand[] = []
+    const frames = async (command: PageCommand) => {
+      commands.push(command)
+      return [await self.applyDeskAgent?.(command.kind === 'act' ? { ...command, settleMs: 0 } : command, true)]
+    }
+    return { frames, commands }
+  }
+
+  interface Call {
+    url: string
+    headers: Headers
+    raw: string
+    body: Record<string, any>
+  }
+  /** 정해 둔 답을 차례로 돌려주고, 받은 요청을 적어 두는 가짜 fetch */
+  const fakeFetch = (...answers: Array<Response | ((body: Record<string, any>) => Response)>) => {
+    const calls: Call[] = []
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      const raw = String(init?.body)
+      const body = JSON.parse(raw)
+      calls.push({ url: String(url), headers: new Headers(init?.headers), raw, body })
+      const next = answers[calls.length - 1]
+      if (next === undefined) throw new Error('준비한 답보다 요청이 많습니다')
+      return typeof next === 'function' ? next(body) : next
+    }
+    return { fetch, calls }
+  }
+  const streamed = (content: ReplyBlock[]) => streamedReply(AGENT_MODEL, content)
+  /** 처음 보낸 글에 담긴 양식에서, 이름으로 칸의 id를 찾는다. */
+  const fieldId = (body: Record<string, any>, label: string): string => {
+    const prompt: string = body.messages[0].content
+    const snapshot = JSON.parse(prompt.slice(prompt.indexOf('페이지의 양식\n') + '페이지의 양식\n'.length))
+    return snapshot.fields.find((field: { label: string }) => field.label === label).id
+  }
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+    delete (globalThis as { __applyDeskAgent?: unknown }).__applyDeskAgent
+  })
+
+  it('Claude가 고른 칸에 내 정보를 넣는다. 답은 흘려받고, Claude에게 내용은 보내지 않는다', async () => {
+    document.body.innerHTML = FORM
+    const { frames, commands } = tab()
+    const { fetch, calls } = fakeFetch(
+      (body) =>
+        streamed([
+          {
+            type: 'tool_use',
+            id: 't1',
+            name: 'fill_fields',
+            input: {
+              fills: [
+                { field: fieldId(body, '지원자명'), item: '성명', part: 'whole' },
+                { field: fieldId(body, '휴대폰'), item: '연락처', part: 'phone_1' },
+                { field: fieldId(body, '휴대폰 가운데'), item: '연락처', part: 'phone_2' },
+              ],
+            },
+          },
+        ]),
+      streamed([{ type: 'text', text: '성명과 연락처를 넣었습니다.' }]),
+    )
+    const lines: string[] = []
+
+    const outcome = await runner.run({ apiKey: 'test-key', items, values, frames, fetch, onLine: (line: string) => lines.push(line) })
+
+    expect([value('n'), value('p1'), value('p2')]).toEqual(['김가상', '010', '1234'])
+    expect(outcome).toEqual({
+      ok: true,
+      filled: ['성명', '연락처'],
+      text: 'AI가 채용 사이트 페이지에 성명, 연락처 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.',
+      summary: '성명과 연락처를 넣었습니다.',
+    })
+    expect(lines).toContain('성명 항목을 "지원자명" 칸에 넣었습니다.')
+
+    expect(calls).toHaveLength(2)
+    for (const { url, headers, body, raw } of calls) {
+      expect(url).toBe('https://api.anthropic.com/v1/messages')
+      expect(headers.get('authorization')).toBe('Bearer test-key')
+      // 서버를 거치지 않고 브라우저에서 바로 부른다는 표시. 없으면 Claude API가 받지 않는다.
+      expect(headers.get('anthropic-dangerous-direct-browser-access')).toBe('true')
+      expect(body.model).toBe(AGENT_MODEL)
+      expect(body.stream).toBe(true)
+      for (const secret of [...Object.values(values), '1234', '5678']) expect(raw).not.toContain(secret)
+    }
+    // 내용은 페이지에 넣으라고 시킬 때만 건넨다.
+    expect(commands.map((command) => command.kind)).toEqual(['look', 'act'])
+    expect(commands[1]).toMatchObject({ kind: 'act', values })
+  })
+
+  it('글자를 코드로 바꿔 실행하지 않는다 (배경 스크립트에서는 브라우저가 막는다)', () => {
+    expect(compiled).toBe(0)
+  })
+
+  it('끝내지 못해도 던지지 않고 까닭을 돌려준다', async () => {
+    document.body.innerHTML = FORM
+    const refused = new Response(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }), {
+      status: 401,
+      headers: { 'content-type': 'application/json', 'x-should-retry': 'false' },
+    })
+    expect(await runner.run({ apiKey: 'wrong-key', items, values, frames: tab().frames, fetch: fakeFetch(refused).fetch })).toEqual({
+      ok: false,
+      filled: [],
+      text: 'API 키가 맞지 않습니다. 키를 지우고 다시 넣어 주세요.',
+      summary: '',
+    })
+
+    const unreachable = async () => {
+      throw new Error('Cannot access contents of the page.')
+    }
+    const outcome = await runner.run({ apiKey: 'test-key', items, values, frames: unreachable, fetch: fakeFetch().fetch })
+    expect(outcome.ok).toBe(false)
+    expect(outcome.text).toContain('지원서가 열린 탭에 닿지 못했습니다')
+  })
+
+  it('채울 칸이 없는 페이지에서는 Claude를 부르지 않는다', async () => {
+    document.body.innerHTML = '<form><label for="q">검색</label><input id="q" type="search"></form>'
+    const { fetch, calls } = fakeFetch()
+    const outcome = await runner.run({ apiKey: 'test-key', items, values, frames: tab().frames, fetch })
+    expect(outcome.ok).toBe(false)
+    expect(calls).toEqual([])
+  })
+
+  it('중단하면 Claude를 더 부르지 않는다', async () => {
+    document.body.innerHTML = FORM
+    const controller = new AbortController()
+    controller.abort()
+    const { fetch, calls } = fakeFetch()
+    const outcome = await runner.run({ apiKey: 'test-key', items, values, frames: tab().frames, fetch, signal: controller.signal })
+    expect(outcome).toMatchObject({ ok: false, filled: [], text: 'AI 자동입력을 중단했습니다.' })
+    expect(calls).toEqual([])
+  })
+
+  it('아직 본 적 없는 빈 지원서 칸을 세고, 본 칸은 적어 두었다가 다시 세지 않는다', async () => {
+    document.body.innerHTML = FORM
+    const { frames } = tab()
+    const looked = await frames({ kind: 'look', secrets: [] })
+    expect(runner.fresh(looked, [])).toBe(3)
+    const seen = runner.remember(looked, [])
+    expect(seen).toHaveLength(3)
+    expect(runner.fresh(looked, seen)).toBe(0)
+    // 칸이 하나 더 보이면 그 칸만 새로 센다.
+    document.querySelector('form')?.insertAdjacentHTML('beforeend', '<label for="s">학교명</label><input id="s">')
+    expect(runner.fresh(await frames({ kind: 'look', secrets: [] }), seen)).toBe(1)
+    // 검색창뿐인 페이지와 모양이 다른 답은 세지 않는다.
+    document.body.innerHTML = '<form><label for="q">검색</label><input id="q" type="search"></form>'
+    expect(runner.fresh(await frames({ kind: 'look', secrets: [] }), [])).toBe(0)
+    expect(runner.fresh([null, 'x', { kind: 'look' }], [])).toBe(0)
+  })
+
+  it('채운 뒤 페이지 위에 띄울 말에는 항목의 이름만 담는다', () => {
+    expect(runner.note(['성명', '연락처'])).toBe('apply-desk 자동입력: 성명, 연락처 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.')
+  })
+})
+
 describe('background.js: 요청을 받아 채용 사이트 페이지로 보내는 코드', () => {
   const APP_URL = 'https://dongyunoss.github.io/apply-desk/'
   type Listener = (message: unknown, sender: object, respond: (answer: unknown) => void) => unknown
@@ -294,9 +543,13 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       around?: Around[]
       /** 브라우저가 확장 프로그램을 막아 둔 탭(설정 화면, 아이콘을 누르지 않은 탭) */
       locked?: boolean
+      /** 양식을 읽거나 만지는 명령에 이 탭의 페이지들이 돌려줄 것. 없으면 아래의 정해 둔 답을 돌려준다. */
+      agent?: (command: PageCommand) => unknown[]
     }>,
     granted: string[] = [],
     answer = true,
+    /** runner.js가 정의하는 것(self.applyDeskRunner). 주지 않으면 runner.js를 불러오지 못한 것과 같다. */
+    runner?: object,
   ) => {
     const local: Record<string, unknown> = {}
     const session: Record<string, unknown> = {}
@@ -314,6 +567,10 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
     const origins = [...granted]
     const added: PermissionListener[] = []
     const removed: PermissionListener[] = []
+    const closed: Array<(tabId: number) => void> = []
+    /** 채용 사이트 페이지로 보낸 양식 읽기·만지기 명령 */
+    const commands: Array<{ tabId: number; command: PageCommand; withTop: unknown }> = []
+    let awake = 0
     let listener: Listener | undefined
     // 브라우저의 주소 규칙처럼, "*.사이트"는 그 사이트 자체와 그 아래의 모든 주소에 맞는다.
     const matches = (url: string, pattern: string) =>
@@ -336,6 +593,11 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
         onMessage: { addListener: (heard: Listener) => (listener = heard) },
         onInstalled: { addListener: () => {} },
         onStartup: { addListener: () => {} },
+        // 배경 스크립트가 멈추지 않으려고 브라우저에 거는 말
+        getPlatformInfo: async () => {
+          awake += 1
+          return { os: 'linux' }
+        },
       },
       permissions: {
         // 브라우저는 앱 화면의 사이트를 경로 없이 돌려준다.
@@ -371,6 +633,7 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
         query: async ({ url }: { url: string[] }) =>
           tabs.filter((tab) => url.some((pattern) => matches(tab.url, pattern))),
         sendMessage: async (tabId: number, message: unknown, options: unknown) => void sent.push({ tabId, message, options }),
+        onRemoved: { addListener: (heard: (tabId: number) => void) => void closed.push(heard) },
       },
       scripting: {
         executeScript: async (injection: Injection) => {
@@ -379,6 +642,12 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
           // 페이지 안에 든 다른 사이트의 화면을 알아보는 코드
           if (injection.func?.name === 'frameSites') {
             return (target?.around ?? []).map((result, frameId) => ({ frameId, result }))
+          }
+          // 양식을 읽거나 만지는 명령. 그 탭이 돌려줄 것을 정해 두었으면 그것을 돌려준다.
+          if (injection.func?.name === 'applyDeskAgent' && target?.agent !== undefined) {
+            const [command, withTop] = injection.args as [PageCommand, unknown]
+            commands.push({ tabId: target.id, command, withTop })
+            return target.agent(command).map((result, frameId) => ({ frameId, result }))
           }
           injections.push(injection)
           if (injection.files !== undefined) return []
@@ -403,7 +672,7 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
         },
       },
     }
-    const self = { applyDeskFill: () => null, applyDeskAgent: () => null }
+    const self = { applyDeskFill: () => null, applyDeskAgent: () => null, applyDeskRunner: runner }
     new Function('chrome', 'self', 'importScripts', file('background.js', APP_URL))(chrome, self, () => {})
     if (listener === undefined) throw new Error('요청을 듣는 코드가 없습니다')
     const heard = listener
@@ -424,7 +693,25 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
     }
     /** 뒤따라 하는 일(등록 맞추기, 알림)이 끝나기를 기다린다. */
     const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-    return { ask, injections, sent, requested, registered, revoke, grant, settle, local, session, told, accessLevel: () => accessLevel }
+    /** 탭이 닫힌 것처럼 꾸민다. */
+    const closeTab = (tabId: number) => closed.forEach((tell) => tell(tabId))
+    return {
+      ask,
+      injections,
+      sent,
+      requested,
+      registered,
+      revoke,
+      grant,
+      settle,
+      local,
+      session,
+      told,
+      commands,
+      closeTab,
+      awake: () => awake,
+      accessLevel: () => accessLevel,
+    }
   }
   const app = { tab: { id: 1 }, frameId: 0, url: `${APP_URL}#/apply?url=x` }
   const look = { kind: 'agent', command: { kind: 'look', secrets: [] } }
@@ -514,6 +801,8 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       'https://*.gasang.co.kr',
       'https://*',
       'https://dongyunoss.github.io',
+      // Claude API는 채용 사이트가 아니다.
+      'https://api.anthropic.com',
       'https://intranet',
       '<all_urls>',
       '*://*/*',
@@ -602,6 +891,77 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
     it('사본은 웹 페이지에 붙는 스크립트가 읽지 못하게 해 둔다', () => {
       expect(start(openTabs).accessLevel()).toEqual({ accessLevel: 'TRUSTED_CONTEXTS' })
     })
+
+    it('AI 자동입력에 쓸 항목의 이름과 종류, 이름별 내용도 같이 넣어 둔다. 딸려 온 것은 버린다', async () => {
+      const { ask, local } = start(openTabs)
+      const agent = {
+        items: [{ name: '성명', kind: 'text', extra: '딸려 온 것' }, { name: '이메일', kind: 'email' }],
+        values: { 성명: '김가상', 이메일: 'gasang@example.com' },
+      }
+      expect(await ask({ kind: 'profile', entries, agent }, app)).toEqual({ ok: true, saved: 2 })
+      expect(local.profile).toMatchObject({
+        entries,
+        items: [{ name: '성명', kind: 'text' }, { name: '이메일', kind: 'email' }],
+        values: agent.values,
+      })
+      expect(JSON.stringify(local.profile)).not.toContain('딸려 온 것')
+    })
+
+    it('예전 앱 화면이 그것 없이 보낸 사본도 받는다. 그때는 이름이 같은 칸 채우기만 된다', async () => {
+      const { ask, local } = start(openTabs)
+      expect(await ask({ kind: 'profile', entries }, app)).toEqual({ ok: true, saved: 2 })
+      expect(local.profile).toMatchObject({ entries, items: [], values: {} })
+    })
+
+    it.each([
+      ['items가 목록이 아님', { items: 'x', values: {} }],
+      ['정해 두지 않은 종류', { items: [{ name: '비밀번호', kind: 'password' }], values: {} }],
+      ['이름이 글이 아님', { items: [{ name: 3, kind: 'text' }], values: {} }],
+      ['내용이 글이 아님', { items: [], values: { 성명: 3 } }],
+      ['내용이 너무 김', { items: [], values: { 성명: '가'.repeat(50001) } }],
+      ['values가 없음', { items: [] }],
+      ['아무것도 아님', null],
+    ])('AI 자동입력에 쓸 것의 모양이 다르면 받지 않는다: %s', async (_name, agent) => {
+      const { ask, local } = start(openTabs)
+      expect(await ask({ kind: 'profile', entries, agent }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(local).toEqual({})
+    })
+  })
+
+  describe('Claude API 키의 사본', () => {
+    // 가상의 키다.
+    const KEY = 'test-key-0000'
+
+    it('앱 화면이 보낸 키를 넣어 두고, 빈 글이 오면 지운다', async () => {
+      const { ask, local } = start(openTabs)
+      expect(await ask({ kind: 'key', apiKey: KEY }, app)).toEqual({ ok: true, saved: true })
+      expect(local.claude).toMatchObject({ apiKey: KEY })
+      expect(typeof (local.claude as { savedAt: unknown }).savedAt).toBe('number')
+      expect(await ask({ kind: 'key', apiKey: '' }, app)).toEqual({ ok: true, saved: false })
+      expect(local).toEqual({})
+    })
+
+    it('앱 화면이 아닌 곳에서 온 것은 넣어 두지 않는다', async () => {
+      const { ask, local } = start(openTabs)
+      const fromSite = { tab: { id: 2 }, frameId: 0, url: 'https://www.jobkorea.co.kr/Recruit/Apply' }
+      expect(await ask({ kind: 'key', apiKey: KEY }, fromSite)).toBeUndefined()
+      expect(await ask({ kind: 'key', apiKey: KEY }, { ...app, frameId: 7 })).toBeUndefined()
+      expect(await ask({ kind: 'key', apiKey: KEY }, { url: 'chrome-extension://ext/popup.html' })).toBeUndefined()
+      expect(await ask({ kind: 'key', apiKey: KEY }, { ...app, id: 'another-extension' })).toBeUndefined()
+      expect(local).toEqual({})
+    })
+
+    it.each([42, null, undefined, 'a key with spaces', 'line\nbreak', 'k'.repeat(401)])('키의 모양이 아니면 넣어 두지 않는다: %s', async (apiKey) => {
+      const { ask, local } = start(openTabs)
+      expect(await ask({ kind: 'key', apiKey }, app)).toEqual({ ok: false, error: 'bad-request' })
+      expect(local).toEqual({})
+    })
+
+    it('Claude API의 탭은 채용 사이트로 보지 않는다', async () => {
+      const { ask, injections } = start([...openTabs, { id: 6, url: 'https://api.anthropic.com/v1/messages' }])
+      await ask(look, app)
+      expect(injections.map((injection) => injection.target.tabId)).toEqual([1, 2, 5])
+    })
   })
 
   describe('아이콘을 눌러 채우기', () => {
@@ -625,7 +985,7 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
 
     it('누른 탭의 맨 위 페이지까지, 넣어 둔 내 정보로 채운다. 허용받지 않은 사이트여도 된다', async () => {
       const { ask, injections, requested } = await ready()
-      expect(await ask({ kind: 'popup-fill', tabId: 3 }, popup)).toEqual({ ok: true, filled: ['tab 3'], pages: 1, frames: [], app: false })
+      expect(await ask({ kind: 'popup-fill', tabId: 3 }, popup)).toEqual({ ok: true, filled: ['tab 3'], pages: 1, frames: [], app: false, aiOn: false, seen: false })
       expect(injections).toMatchObject([{ target: { tabId: 3, allFrames: true }, args: [entries, true] }])
       // 브라우저에 사이트 허용을 청하지 않는다. 아이콘을 누른 것으로 그 탭에 닿는다.
       expect(requested).toEqual([])
@@ -674,7 +1034,9 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       grant(`${INNER}/*`)
       await settle()
       expect(injections.filter((injection) => injection.args?.length === 2)).toMatchObject([{ target: { tabId: 9 }, args: [entries, true] }])
-      expect(told).toEqual([{ kind: 'popup-result', answer: { ok: true, filled: ['tab 9'], pages: 1, frames: [], app: false } }])
+      expect(told).toEqual([
+        { kind: 'popup-result', tabId: 9, answer: { ok: true, filled: ['tab 9'], pages: 1, frames: [], app: false, aiOn: false, seen: false } },
+      ])
       expect(session).toEqual({})
     })
 
@@ -700,6 +1062,301 @@ describe('background.js: 요청을 받아 채용 사이트 페이지로 보내�
       await ask({ kind: 'allow-site', origin: 'https://careers.gasang.co.kr' }, app)
       await settle()
       expect(told).toEqual([])
+    })
+  })
+
+  describe('아이콘을 눌러 AI로 채우기', () => {
+    // 가상의 키다.
+    const KEY = 'test-key-0000'
+    const entries = buildAutofillEntries([{ id: 'name', label: '성명', type: 'short', value: '김가상' }])
+    const agent = { items: [{ name: '성명', kind: 'text' }], values: { 성명: '김가상' } }
+    const popup = { url: 'chrome-extension://ext/popup.html' }
+    const SITE = 'https://company.gasang.kr'
+    const fill = (tabId: number, mode?: string) => ({ kind: 'popup-fill', tabId, ...(mode === undefined ? {} : { mode }) })
+
+    interface Outcome {
+      ok: boolean
+      filled: string[]
+      text: string
+      summary: string
+    }
+    interface Run {
+      apiKey: string
+      items: unknown
+      values: unknown
+      frames: (command: PageCommand) => Promise<unknown[]>
+      signal: AbortSignal
+      onLine: (line: string) => void
+    }
+    interface Script {
+      /** Claude가 하는 동안 알리는 진행 상황 */
+      lines?: string[]
+      /** 끝난 결과 */
+      outcome?: Outcome
+      /** 풀릴 때까지 끝나지 않고 기다린다. */
+      gate?: Promise<void>
+    }
+    /**
+     * runner.js 대신 쓰는 가짜. 실제 것은 위에서 따로 본다. 여기서는 읽은 양식을 칸 이름의 목록으로 꾸미고,
+     * 배경 스크립트가 언제 Claude를 부르고 무엇을 건네는지를 본다.
+     */
+    const fakeRunner = (script: Script) => {
+      const runs: Run[] = []
+      const runner = {
+        fresh: (frames: string[][], seen: string[]) => frames.flat().filter((field) => !seen.includes(field)).length,
+        remember: (frames: string[][], seen: string[]) => [...new Set([...seen, ...frames.flat()])],
+        note: (filled: string[]) => `채웠습니다: ${filled.join(', ')}`,
+        run: async (request: Run): Promise<Outcome> => {
+          runs.push(request)
+          for (const line of script.lines ?? []) request.onLine(line)
+          await script.gate
+          if (request.signal.aborted) return { ok: false, filled: [], text: 'AI 자동입력을 중단했습니다.', summary: '' }
+          return script.outcome ?? { ok: true, filled: ['성명'], text: 'AI가 성명 항목을 채웠습니다.', summary: '성명을 넣었습니다.' }
+        },
+      }
+      return { runner, runs }
+    }
+    /** 풀어 주기 전까지 끝나지 않는 기다림 */
+    const gated = () => {
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      return { gate, release }
+    }
+    /**
+     * 내 정보의 사본과 키의 사본을 넣어 둔 채로 시작한다. 지원서가 열린 탭(3)에는 fields의 칸이 보인다.
+     * options로 키, AI에 쓸 사본, runner.js 가운데 없는 것을 정한다.
+     */
+    const ready = async (script: Script = {}, options: { key?: boolean; agent?: boolean; runner?: boolean } = {}) => {
+      const fields = ['지원자명', '휴대폰']
+      const looks = (command: PageCommand) => (command.kind === 'look' ? [[...fields]] : [])
+      const fake = fakeRunner(script)
+      const started = start(
+        [
+          { id: 1, url: `${APP_URL}#/profile`, agent: looks },
+          { id: 3, url: `${SITE}/careers/apply`, agent: looks },
+          { id: 8, url: 'chrome://extensions/', locked: true },
+        ],
+        [],
+        true,
+        options.runner === false ? undefined : fake.runner,
+      )
+      await started.ask({ kind: 'profile', entries, ...(options.agent === false ? {} : { agent }) }, app)
+      if (options.key !== false) await started.ask({ kind: 'key', apiKey: KEY }, app)
+      /** 아이콘 창에 알린 결과들 */
+      const results = () =>
+        (started.told as Array<{ kind: string; answer: Record<string, unknown> }>).filter((message) => message.kind === 'popup-result')
+      const finished = (count = 1) => vi.waitFor(() => expect(results()).toHaveLength(count))
+      return { ...started, ...fake, fields, results, finished }
+    }
+    const plain = { ok: true, filled: ['tab 3'], pages: 1, frames: [], app: false }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('키의 사본이 있고 빈 칸이 보이면 Claude가 채우기 시작하고, 한 일과 결과를 아이콘 창에 알린다', async () => {
+      const { ask, runs, told, commands, session, injections, finished } = await ready({
+        lines: ['Claude가 양식을 보고 넣을 칸을 고르고 있습니다.', '성명 항목을 "지원자명" 칸에 넣었습니다.'],
+      })
+
+      // 끝나기를 기다리지 않고 바로 답한다.
+      expect(await ask(fill(3, 'open'), popup)).toEqual({ ok: true, running: true, log: [] })
+      await finished()
+
+      expect(runs).toHaveLength(1)
+      expect(runs[0]).toMatchObject({ apiKey: KEY, items: agent.items, values: agent.values })
+      expect(told).toEqual([
+        { kind: 'popup-progress', tabId: 3, line: 'Claude가 양식을 보고 넣을 칸을 고르고 있습니다.' },
+        { kind: 'popup-progress', tabId: 3, line: '성명 항목을 "지원자명" 칸에 넣었습니다.' },
+        {
+          kind: 'popup-result',
+          tabId: 3,
+          answer: {
+            ok: true,
+            filled: ['성명'],
+            frames: [],
+            app: false,
+            ai: { state: 'done', text: 'AI가 성명 항목을 채웠습니다.', summary: '성명을 넣었습니다.' },
+          },
+        },
+      ])
+      // 채운 페이지 위에 무엇을 채웠는지 띄우고, 지금 보이는 칸을 본 것으로 적어 둔다.
+      expect(commands).toEqual([
+        { tabId: 3, command: { kind: 'look', secrets: ['김가상'] }, withTop: true },
+        { tabId: 3, command: { kind: 'tell', text: '채웠습니다: 성명' }, withTop: true },
+        { tabId: 3, command: { kind: 'look', secrets: ['김가상'] }, withTop: true },
+      ])
+      expect(session['seen:3']).toEqual(['지원자명', '휴대폰'])
+      // 이름이 같은 칸 채우기는 하지 않았다.
+      expect(injections).toEqual([])
+    })
+
+    it('Claude가 탭을 읽고 만지는 손은 아이콘을 누른 그 탭에만 닿는다', async () => {
+      const { ask, runs, commands, finished } = await ready()
+      await ask(fill(3), popup)
+      await finished()
+      const before = commands.length
+      await runs[0].frames({ kind: 'act', steps: [{ do: 'click', id: 'a-1' }], values: {} })
+      expect(commands.slice(before)).toEqual([
+        { tabId: 3, command: { kind: 'act', steps: [{ do: 'click', id: 'a-1' }], values: {} }, withTop: true },
+      ])
+    })
+
+    it('이미 본 칸뿐이면 아이콘 창을 다시 열어도 Claude를 부르지 않는다. 새 칸이 보이면 다시 부른다', async () => {
+      const { ask, runs, fields, finished } = await ready()
+      await ask(fill(3, 'open'), popup)
+      await finished()
+
+      // 빈 칸이 있는데도 부르지 않았다는 것을 알려 준다.
+      expect(await ask(fill(3, 'open'), popup)).toEqual({ ...plain, aiOn: true, seen: true })
+      expect(runs).toHaveLength(1)
+
+      fields.push('학교명')
+      expect(await ask(fill(3, 'open'), popup)).toEqual({ ok: true, running: true, log: [] })
+      await finished(2)
+      expect(runs).toHaveLength(2)
+    })
+
+    it('다시 채우기를 누르면 이미 본 칸이어도 Claude를 부른다', async () => {
+      const { ask, runs, finished } = await ready()
+      await ask(fill(3, 'open'), popup)
+      await finished()
+      expect(await ask(fill(3, 'again'), popup)).toEqual({ ok: true, running: true, log: [] })
+      await finished(2)
+      expect(runs).toHaveLength(2)
+    })
+
+    it('AI 없이 채우기를 고르면 Claude를 부르지 않고 이름이 같은 칸만 채운다', async () => {
+      const { ask, runs, commands, injections } = await ready()
+      expect(await ask(fill(3, 'plain'), popup)).toEqual({ ...plain, aiOn: true, seen: false })
+      expect(runs).toEqual([])
+      expect(commands).toEqual([])
+      expect(injections).toMatchObject([{ target: { tabId: 3, allFrames: true }, args: [entries, true] }])
+    })
+
+    it('채울 빈 칸이 보이지 않으면 Claude를 부르지 않는다', async () => {
+      const { ask, runs, fields } = await ready()
+      fields.length = 0
+      expect(await ask(fill(3, 'again'), popup)).toEqual({ ...plain, aiOn: true, seen: false })
+      expect(runs).toEqual([])
+    })
+
+    it.each([
+      ['키의 사본이 없을 때', { key: false }],
+      ['AI에 쓸 내 정보의 사본이 없을 때 (예전 앱 화면이 보낸 사본)', { agent: false }],
+      ['runner.js를 불러오지 못했을 때', { runner: false }],
+    ])('%s는 양식을 읽지도 않고 이름이 같은 칸만 채운다', async (_name, options) => {
+      const { ask, runs, commands } = await ready({}, options)
+      expect(await ask(fill(3, 'open'), popup)).toEqual({ ...plain, aiOn: false, seen: false })
+      expect(await ask(fill(3, 'again'), popup)).toEqual({ ...plain, aiOn: false, seen: false })
+      expect(runs).toEqual([])
+      expect(commands).toEqual([])
+    })
+
+    it('채우는 중에 아이콘 창을 다시 열면 그때까지 한 일을 알려 주고, 또 시작하지 않는다', async () => {
+      const { gate, release } = gated()
+      const { ask, runs, finished } = await ready({ lines: ['양식을 읽었습니다.'], gate })
+      await ask(fill(3, 'open'), popup)
+      expect(await ask(fill(3, 'again'), popup)).toEqual({ ok: true, running: true, log: ['양식을 읽었습니다.'] })
+      expect(await ask(fill(3, 'plain'), popup)).toEqual({ ok: true, running: true, log: ['양식을 읽었습니다.'] })
+      expect(runs).toHaveLength(1)
+      release()
+      await finished()
+    })
+
+    it('중단하면 멈추고 그렇다고 알린다. 이름이 같은 칸 채우기로 넘어가지 않는다', async () => {
+      const { gate, release } = gated()
+      const { ask, runs, results, injections, finished } = await ready({ gate })
+      await ask(fill(3, 'open'), popup)
+
+      // 아이콘 창이 아닌 곳에서 온 중단은 듣지 않는다.
+      expect(await ask({ kind: 'popup-stop', tabId: 3 }, app)).toBeUndefined()
+      expect(runs[0].signal.aborted).toBe(false)
+      expect(await ask({ kind: 'popup-stop', tabId: 3 }, popup)).toEqual({ ok: true, stopped: true })
+      expect(runs[0].signal.aborted).toBe(true)
+      release()
+      await finished()
+
+      expect(results()[0].answer).toEqual({
+        ok: true,
+        filled: [],
+        frames: [],
+        app: false,
+        ai: { state: 'stopped', text: 'AI 자동입력을 중단했습니다.', summary: '' },
+      })
+      expect(injections).toEqual([])
+      // 돌고 있는 것이 없으면 그렇다고 답한다.
+      expect(await ask({ kind: 'popup-stop', tabId: 3 }, popup)).toEqual({ ok: true, stopped: false })
+    })
+
+    it('Claude가 끝내지 못하면 이름이 같은 빈 칸이라도 채우고, 까닭을 알린다', async () => {
+      const failed = { ok: false, filled: [], text: 'API 키가 맞지 않습니다. 키를 지우고 다시 넣어 주세요.', summary: '' }
+      const { ask, results, injections, finished } = await ready({ outcome: failed })
+      await ask(fill(3, 'open'), popup)
+      await finished()
+      expect(results()[0].answer).toEqual({
+        ok: true,
+        filled: ['tab 3'],
+        frames: [],
+        app: false,
+        ai: { state: 'failed', text: failed.text, summary: '', plain: ['tab 3'] },
+      })
+      expect(injections).toMatchObject([{ target: { tabId: 3, allFrames: true }, args: [entries, true] }])
+    })
+
+    it('탭이 닫히면 그 탭에서 채우던 것을 멈추고, 그 탭에서 본 칸을 적어 둔 것을 지운다', async () => {
+      const first = await ready()
+      await first.ask(fill(3, 'open'), popup)
+      await first.finished()
+      expect(first.session['seen:3']).toBeDefined()
+      first.closeTab(3)
+      await first.settle()
+      expect(first.session).toEqual({})
+
+      const { gate, release } = gated()
+      const second = await ready({ gate })
+      await second.ask(fill(3, 'open'), popup)
+      second.closeTab(3)
+      expect(second.runs[0].signal.aborted).toBe(true)
+      release()
+      await second.finished()
+    })
+
+    it('채우는 동안에는 배경 스크립트가 멈추지 않게 브라우저에 말을 걸고, 끝나면 그만둔다', async () => {
+      const { gate, release } = gated()
+      const { ask, awake, results } = await ready({ gate })
+      vi.useFakeTimers()
+      await ask(fill(3, 'open'), popup)
+      await vi.advanceTimersByTimeAsync(41_000)
+      expect(awake()).toBe(2)
+      release()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(results()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(awake()).toBe(2)
+    })
+
+    it('apply-desk 화면에서 누르면 화면 자체는 두고 그 안에 열린 페이지만 Claude에게 보여 준다', async () => {
+      const { ask, commands, results, finished } = await ready()
+      expect(await ask(fill(1, 'open'), popup)).toEqual({ ok: true, running: true, log: [] })
+      await finished()
+      expect(commands.every((one) => one.tabId === 1 && one.withTop === false)).toBe(true)
+      expect(results()[0].answer).toMatchObject({ app: true })
+    })
+
+    it('브라우저가 막아 둔 탭에서는 Claude를 부르지 않고 닿지 못했다고 알려 준다', async () => {
+      const { ask, runs } = await ready()
+      expect(await ask(fill(8, 'open'), popup)).toEqual({ ok: false, error: 'no-access' })
+      expect(runs).toEqual([])
+    })
+
+    it('키는 아이콘 창에도, 채용 사이트 페이지에도, 앱 화면에도 보내지 않는다', async () => {
+      const failed = { ok: false, filled: [], text: '연결하지 못했습니다.', summary: '' }
+      const { ask, told, sent, injections, commands, session, finished } = await ready({ lines: ['한 줄'], outcome: failed })
+      const answers = [await ask(fill(3, 'open'), popup)]
+      await finished()
+      answers.push(await ask(fill(3, 'plain'), popup))
+      expect(JSON.stringify([answers, told, sent, injections, commands, session])).not.toContain(KEY)
     })
   })
 
@@ -771,7 +1428,7 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
 
   it('열리자마자 지금 보고 있는 탭을 채워 달라고 하고, 채운 항목을 알려 준다', async () => {
     const { sent } = await open({ answers: [done] })
-    expect(sent).toEqual([{ kind: 'popup-fill', tabId: 5 }])
+    expect(sent).toEqual([{ kind: 'popup-fill', tabId: 5, mode: 'open' }])
     expect(text('status')).toBe('성명, 이메일 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.')
     expect(element('status').dataset.tone).toBe('done')
     expect(shown('fill')).toBe(true)
@@ -813,7 +1470,10 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
     expect(element('status').dataset.tone).toBe('warn')
     element('fill').click()
     await vi.waitFor(() => expect(text('status')).toContain('채웠습니다'))
-    expect(sent).toEqual([{ kind: 'popup-fill', tabId: 5 }, { kind: 'popup-fill', tabId: 5 }])
+    expect(sent).toEqual([
+      { kind: 'popup-fill', tabId: 5, mode: 'open' },
+      { kind: 'popup-fill', tabId: 5, mode: 'again' },
+    ])
   })
 
   it('브라우저가 막아 둔 페이지와 apply-desk 화면에서는 까닭을 알려 준다', async () => {
@@ -837,8 +1497,11 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
       element('allow-frames').click()
       await vi.waitFor(() => expect(requested).toEqual([['https://apply.gasang-form.kr/*']]))
       // 허용 창이 뜨기 전에, 이어서 채울 탭을 배경 스크립트에 알려 둔다.
-      expect(sent).toEqual([{ kind: 'popup-fill', tabId: 5 }, { kind: 'popup-pending', tabId: 5 }])
-      tell({ kind: 'popup-result', answer: done })
+      expect(sent).toEqual([{ kind: 'popup-fill', tabId: 5, mode: 'open' }, { kind: 'popup-pending', tabId: 5 }])
+      // 다른 탭의 결과는 듣지 않는다.
+      tell({ kind: 'popup-result', tabId: 6, answer: done })
+      expect(shown('frames')).toBe(true)
+      tell({ kind: 'popup-result', tabId: 5, answer: done })
       expect(text('status')).toContain('성명, 이메일 항목을 채웠습니다')
       expect(shown('frames')).toBe(false)
     })
@@ -858,6 +1521,141 @@ describe('popup.js: 아이콘을 누르면 뜨는 창', () => {
       await vi.advanceTimersByTimeAsync(3100)
       expect(sent.filter((message) => (message as { kind: string }).kind === 'popup-fill')).toHaveLength(2)
       expect(text('status')).toContain('채웠습니다')
+    })
+  })
+
+  describe('AI 자동입력', () => {
+    const running = { ok: true, running: true, log: [] }
+    const aiDone = {
+      ok: true,
+      filled: ['성명', '이메일'],
+      frames: [],
+      app: false,
+      ai: {
+        state: 'done',
+        text: 'AI가 채용 사이트 페이지에 성명, 이메일 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.',
+        summary: '성명과 이메일을 넣었습니다. 학력은 내 정보에 없어 비워 두었습니다.',
+      },
+    }
+    const lines = () => [...document.querySelectorAll('#log li')].map((node) => node.textContent)
+    const disabled = (id: string) => (element(id) as HTMLButtonElement).disabled
+
+    it('AI가 채우는 동안 한 일을 한 줄씩 보여 주고, 끝나면 결과와 Claude가 남긴 정리를 보여 준다', async () => {
+      const { tell } = await open({ answers: [running] })
+      await vi.waitFor(() => expect(text('status')).toContain('AI가 이 페이지의 양식을 읽고 채우는 중입니다'))
+      expect(text('status')).toContain('이 창을 닫아도 끝까지 채웁니다')
+      expect([shown('stop'), shown('fill'), shown('plain'), shown('log')]).toEqual([true, false, false, false])
+
+      tell({ kind: 'popup-progress', tabId: 5, line: 'Claude가 양식을 보고 넣을 칸을 고르고 있습니다.' })
+      tell({ kind: 'popup-progress', tabId: 5, line: '성명 항목을 "지원자명" 칸에 넣었습니다.' })
+      // 다른 탭에서 채우는 소식은 보여 주지 않는다.
+      tell({ kind: 'popup-progress', tabId: 6, line: '다른 탭의 일' })
+      tell({ kind: 'popup-result', tabId: 6, answer: none })
+      expect(lines()).toEqual(['Claude가 양식을 보고 넣을 칸을 고르고 있습니다.', '성명 항목을 "지원자명" 칸에 넣었습니다.'])
+      expect(shown('stop')).toBe(true)
+
+      tell({ kind: 'popup-result', tabId: 5, answer: aiDone })
+      expect(text('status')).toBe(aiDone.ai.text)
+      expect(element('status').dataset.tone).toBe('done')
+      expect(text('summary')).toBe(aiDone.ai.summary)
+      expect([shown('summary'), shown('stop'), shown('fill'), shown('plain')]).toEqual([true, false, true, true])
+      // 한 일은 그대로 남겨 둔다.
+      expect(lines()).toHaveLength(2)
+      expect(text('fill')).toBe('AI로 다시 채우기')
+      expect(text('how')).toContain('AI 자동입력이 켜져 있습니다')
+      expect(text('how')).toContain('내용은 가지 않습니다')
+    })
+
+    it('한 일의 글은 글자로만 넣는다', async () => {
+      const { tell } = await open({ answers: [running] })
+      tell({ kind: 'popup-progress', tabId: 5, line: '<img src=x onerror=alert(1)> 칸' })
+      tell({ kind: 'popup-result', tabId: 5, answer: { ...aiDone, ai: { ...aiDone.ai, summary: '<b>굵게</b>' } } })
+      expect(document.querySelector('#log img, #summary b')).toBeNull()
+      expect(text('summary')).toBe('<b>굵게</b>')
+    })
+
+    it('채우는 중에 창을 다시 열면 그때까지 한 일부터 보여 준다', async () => {
+      await open({ answers: [{ ok: true, running: true, log: ['양식을 읽었습니다.', '성명 항목을 넣었습니다.'] }] })
+      await vi.waitFor(() => expect(lines()).toEqual(['양식을 읽었습니다.', '성명 항목을 넣었습니다.']))
+      expect(shown('stop')).toBe(true)
+    })
+
+    it('다시 채우기는 AI로, 그 아래 단추는 AI 없이 채워 달라고 한다', async () => {
+      const { sent } = await open({ answers: [{ ...none, aiOn: true }, { ...done, aiOn: true }, running] })
+      await vi.waitFor(() => expect(text('fill')).toBe('AI로 다시 채우기'))
+      expect(shown('plain')).toBe(true)
+      expect(text('plain')).toBe('AI 없이 이름이 같은 칸만 채우기')
+
+      element('plain').click()
+      await vi.waitFor(() => expect(text('status')).toContain('성명, 이메일 항목을 채웠습니다'))
+      expect(sent.at(-1)).toEqual({ kind: 'popup-fill', tabId: 5, mode: 'plain' })
+      expect(shown('stop')).toBe(false)
+
+      element('fill').click()
+      await vi.waitFor(() => expect(shown('stop')).toBe(true))
+      expect(sent.at(-1)).toEqual({ kind: 'popup-fill', tabId: 5, mode: 'again' })
+      // 채우는 동안에는 두 단추를 누를 수 없다.
+      expect([shown('fill'), shown('plain'), disabled('fill'), disabled('plain')]).toEqual([false, false, true, true])
+    })
+
+    it('중단을 누르면 배경 스크립트에 알리고, 멈췄다는 결과를 보여 준다', async () => {
+      const { sent, tell } = await open({ answers: [running] })
+      await vi.waitFor(() => expect(shown('stop')).toBe(true))
+      element('stop').click()
+      expect(sent.at(-1)).toEqual({ kind: 'popup-stop', tabId: 5 })
+      expect(disabled('stop')).toBe(true)
+      expect(text('status')).toContain('중단하는 중')
+
+      const stopped = 'AI 자동입력을 중단했습니다. 그때까지 성명 항목은 채웠으니 채용 사이트 페이지에서 확인하세요.'
+      tell({ kind: 'popup-result', tabId: 5, answer: { ok: true, filled: ['성명'], frames: [], app: false, ai: { state: 'stopped', text: stopped, summary: '' } } })
+      expect(text('status')).toBe(stopped)
+      expect(element('status').dataset.tone).toBe('warn')
+      expect([shown('stop'), shown('fill'), shown('summary')]).toEqual([false, true, false])
+      expect(disabled('fill')).toBe(false)
+    })
+
+    it('Claude가 끝내지 못했으면 까닭과, 대신 이름이 같은 칸에 채운 항목을 알려 준다', async () => {
+      const { tell } = await open({ answers: [running] })
+      const why = 'API 키가 맞지 않습니다. 키를 지우고 다시 넣어 주세요.'
+      tell({ kind: 'popup-result', tabId: 5, answer: { ok: true, filled: ['성명'], frames: [], app: false, ai: { state: 'failed', text: why, summary: '', plain: ['성명'] } } })
+      expect(text('status')).toBe(`${why} 대신 이름이 같은 칸에 성명 항목을 채웠습니다.`)
+      expect(element('status').dataset.tone).toBe('warn')
+
+      tell({ kind: 'popup-result', tabId: 5, answer: { ok: true, filled: [], frames: [], app: false, ai: { state: 'failed', text: why, summary: '', plain: [] } } })
+      expect(text('status')).toBe(`${why} 이름이 같은 빈 칸도 찾지 못했습니다.`)
+    })
+
+    it('AI가 넣을 칸을 찾지 못했으면 다 됐다는 색으로 보여 주지 않는다', async () => {
+      const { tell } = await open({ answers: [running] })
+      const nothing = 'AI가 채용 사이트 페이지에서 내 정보를 넣을 빈 칸을 찾지 못했습니다.'
+      tell({ kind: 'popup-result', tabId: 5, answer: { ok: true, filled: [], frames: [], app: false, ai: { state: 'done', text: nothing, summary: '' } } })
+      expect(text('status')).toBe(nothing)
+      expect(element('status').dataset.tone).toBe('warn')
+    })
+
+    it('AI가 채운 뒤에도 페이지 안에 닿지 못한 다른 사이트가 있으면 알려 준다', async () => {
+      const { tell } = await open({ answers: [running] })
+      tell({ kind: 'popup-result', tabId: 5, answer: { ...aiDone, frames: ['https://apply.gasang-form.kr'] } })
+      expect(shown('frames')).toBe(true)
+      expect(text('frames-text')).toContain('다른 사이트(apply.gasang-form.kr)')
+    })
+
+    it('AI가 이미 본 칸뿐이라 부르지 않았으면 그렇다고 알려 주고, 다시 보게 하는 단추를 보여 준다', async () => {
+      await open({ answers: [{ ...none, aiOn: true, seen: true }] })
+      expect(text('status')).toContain('AI가 이미 본 칸뿐이라 Claude를 다시 부르지 않았습니다')
+      expect(element('status').dataset.tone).toBe('warn')
+      expect([shown('fill'), text('fill')]).toEqual([true, 'AI로 다시 채우기'])
+      // 이름이 같은 칸을 채웠으면 그것을 알려 준다.
+      await open({ answers: [{ ...done, aiOn: true, seen: true }] })
+      expect(text('status')).toContain('성명, 이메일 항목을 채웠습니다')
+    })
+
+    it('키를 넣어 두지 않았으면 단추와 안내가 이름이 같은 칸 채우기의 것이다', async () => {
+      await open({ answers: [{ ...done, aiOn: false }] })
+      expect(text('fill')).toBe('이 페이지 다시 채우기')
+      expect(shown('plain')).toBe(false)
+      expect(text('how')).toContain('이름이 내 정보 항목과 같은 빈 칸만 채웁니다')
+      expect(text('how')).toContain('Claude API 키를 넣어 두면')
     })
   })
 
@@ -885,6 +1683,11 @@ describe('versionAtLeast', () => {
   it('아이콘을 눌러 채우기는 1.4.0부터 된다', () => {
     expect(versionAtLeast('1.3.0', POPUP_EXTENSION_VERSION)).toBe(false)
     expect(versionAtLeast(EXTENSION_VERSION, POPUP_EXTENSION_VERSION)).toBe(true)
+  })
+
+  it('아이콘을 눌러 채울 때의 AI 자동입력은 1.5.0부터 된다', () => {
+    expect(versionAtLeast('1.4.0', ICON_AI_EXTENSION_VERSION)).toBe(false)
+    expect(versionAtLeast(EXTENSION_VERSION, ICON_AI_EXTENSION_VERSION)).toBe(true)
   })
 
   it('누르지 않아도 채우기는 1.2.0부터 된다', () => {
