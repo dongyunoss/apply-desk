@@ -160,7 +160,7 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
       )}
       <p className="mt-4 text-xs text-stone-500">
         옛 한글 파일(.hwp)은 한글에서 <b>파일 &gt; 다른 이름으로 저장하기</b>로 형식을 HWPX로 바꿔 저장한 뒤 올려 주세요. PDF와 엑셀
-        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식에 적힌 칸 이름과 빈 칸의 자리가 Claude로 가고, 내 정보의 내용은 가지 않습니다.
+        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식에 원래 적혀 있던 글이 Claude로 가고, 내 정보의 내용은 가지 않습니다.
       </p>
       <p className="mt-3 text-sm text-stone-600">
         양식이 없으면 예시로 써 볼 수 있습니다:{' '}
@@ -300,7 +300,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const analyze = async (quiet = false): Promise<Plan | null> => {
     if (file === null || !apiKey || aiBusy) return null
     setAiBusy(true)
-    if (!quiet) setNotice({ done: true, text: 'AI가 양식을 읽고 채울 수 있는 칸을 찾는 중입니다…' })
+    if (!quiet) setNotice({ done: true, text: 'AI가 양식 전체를 읽고 채울 수 있는 자리를 찾는 중입니다. 양식이 길면 1분쯤 걸릴 수 있습니다…' })
     try {
       const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
       const found: Plan = { outline, ...(await pickBlanks({ apiKey, items, outline: outline.text })) }
@@ -439,8 +439,9 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">AI로 채우기</h3>
           <p className="mt-1 text-xs text-stone-500">
-            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 표를 읽고 내 정보로 채울 수 있는 빈 칸을 판별해 파란 점선으로 표시합니다.
-            칸 이름이 내 정보 항목과 달라도(지원자명, H.P, 전자우편 등) 찾습니다. 위의 자동입력을 누르면 그 칸들이 채워집니다.
+            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 파일 전체를 처음부터 끝까지 읽고 내 정보가 들어갈 자리를 찾아 파란
+            점선으로 표시합니다. 표의 빈 칸뿐 아니라 표 밖의 글, 글 사이에 적을 자리가 있는 곳(성명 : ____ (인))도 찾고, 칸 이름이 내 정보
+            항목과 달라도 찾습니다. 위의 자동입력을 누르면 그 자리들이 채워집니다.
           </p>
           {apiKey ? (
             <button
@@ -456,7 +457,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
           {apiKey !== undefined && (
             <ApiKeyBox apiKey={apiKey} locked={aiBusy} id="form-api-key">
               이 브라우저에만 저장하고 Claude API(Anthropic)로만 보냅니다. AI로 채울 때마다 내 계정에 API 사용료가 듭니다. Claude로
-              보내는 것은 양식에 원래 적혀 있던 글(칸 이름, 안내 글)과 빈 칸의 자리, 내 정보의 항목 이름과 내용의 종류입니다. 내 정보의
+              보내는 것은 양식에 원래 적혀 있던 글 전체와 표의 짜임, 내 정보의 항목 이름과 내용의 종류입니다. 내 정보의
               내용과 내가 적은 칸의 글은 보내지 않습니다.
             </ApiKeyBox>
           )}
