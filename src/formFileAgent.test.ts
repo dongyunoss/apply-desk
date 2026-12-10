@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import { agentItems } from './domain/agentPrompt.ts'
+import type { DocBlock, DocCell, DocPara } from './domain/formDoc.ts'
+import { applyPicks, outlineDoc, OutlineError } from './domain/formDocAi.ts'
+import type { ProfileItem } from './domain/profile.ts'
+import { FORM_FILE_MODEL, FormFileAgentError, pickBlanks } from './formFileAgent.ts'
+
+/** 내 정보. 모두 가상의 값이다. */
+const profile: ProfileItem[] = [
+  { id: 'name', label: '성명', type: 'short', value: '김가상' },
+  { id: 'phone', label: '연락처', type: 'short', value: '010-1234-5678' },
+  { id: 'email', label: '이메일', type: 'short', value: 'gasang@example.com' },
+]
+const { items, values } = agentItems(profile)
+
+const para = (key: string, text: string, editable = true): DocPara => ({ kind: 'para', key, text, editable, bold: false, align: 'left' })
+const cell = (row: number, col: number, block: DocBlock, colSpan = 1): DocCell => ({ row, col, rowSpan: 1, colSpan, fill: null, blocks: [block] })
+
+/** 칸 이름이 내 정보 항목과 다른 양식 */
+const blocks: DocBlock[] = [
+  para('title', '가상상사 입사지원서'),
+  {
+    kind: 'table',
+    cols: 4,
+    widths: [],
+    rows: [
+      [cell(0, 0, para('l1', '지원자명')), cell(0, 1, para('v1', '')), cell(0, 2, para('l2', 'H.P')), cell(0, 3, para('v2', ''))],
+      [cell(1, 0, para('l3', '전자우편')), cell(1, 1, para('v3', '')), cell(1, 2, para('l4', '보호자 성명')), cell(1, 3, para('v4', ''))],
+      [cell(2, 0, para('l5', '비고')), cell(2, 1, para('v5', '김가상이 적어 둔 글'), 3)],
+      [cell(3, 0, para('l6', '접수번호')), cell(3, 1, para('v6', '', false), 3)],
+    ],
+  },
+]
+
+describe('outlineDoc', () => {
+  it('양식의 글과 빈 칸의 자리를 적고, 내 정보의 내용이 든 글과 사용자가 적은 글은 가린다', () => {
+    const outline = outlineDoc(blocks, { v3: '내가 적은 메일' }, Object.values(values))
+    expect(outline.text).toContain('지원자명')
+    expect(outline.text).toContain('H.P')
+    expect(outline.text).not.toContain('김가상')
+    expect(outline.text).not.toContain('내가 적은 메일')
+    expect(outline.text).toContain('(적혀 있음)')
+    // 빈 칸은 v1, v2, v4. 사용자가 적은 v3와 고칠 수 없는 v6는 빈 칸이 아니다.
+    expect([...outline.targets.values()].map((one) => one.key)).toEqual(['v1', 'v2', 'v4'])
+  })
+
+  it('채울 빈 칸이 없으면 그렇다고 알린다', () => {
+    expect(() => outlineDoc([para('only', '표가 없는 양식')], {}, [])).toThrow(OutlineError)
+  })
+})
+
+describe('applyPicks', () => {
+  it('고른 빈 칸에 내 정보를 넣고, 모르는 칸과 모르는 항목, 이미 고른 칸은 건너뛴다', () => {
+    const outline = outlineDoc(blocks, {}, Object.values(values))
+    const result = applyPicks(
+      outline,
+      [
+        { blank: 'b1', item: '성명' },
+        { blank: 'b1', item: '이메일' },
+        { blank: 'b2', item: '연락처' },
+        { blank: 'b9', item: '성명' },
+        { blank: 'b3', item: '없는 항목' },
+      ],
+      values,
+      { other: '그대로' },
+    )
+    expect(result.edits).toEqual({ other: '그대로', v1: '김가상', v2: '010-1234-5678' })
+    expect(result.filled).toEqual([
+      { label: '성명', key: 'v1' },
+      { label: '연락처', key: 'v2' },
+    ])
+  })
+})
+
+/** Claude API의 답을 흉내 낸다. 받은 요청을 적어 둔다. */
+function fakeClaude(content: unknown[], stopReason = 'tool_use', status = 200) {
+  const bodies: string[] = []
+  const fetch = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(String(init?.body))
+    const body =
+      status === 200
+        ? { id: 'msg_test', type: 'message', role: 'assistant', model: FORM_FILE_MODEL, content, stop_reason: stopReason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
+        : { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  }) as typeof globalThis.fetch
+  return { fetch, bodies }
+}
+
+describe('pickBlanks', () => {
+  it('양식의 모양과 항목 이름만 보내고, Claude가 고른 칸을 돌려준다', async () => {
+    const outline = outlineDoc(blocks, {}, Object.values(values))
+    const claude = fakeClaude([
+      { type: 'tool_use', id: 'toolu_1', name: 'fill_blanks', input: { fills: [{ blank: 'b1', item: '성명' }, { blank: 'b2', item: '연락처' }] } },
+    ])
+    const picks = await pickBlanks({ apiKey: 'test-key-0000', items, outline: outline.text, fetch: claude.fetch })
+    expect(picks).toEqual([
+      { blank: 'b1', item: '성명' },
+      { blank: 'b2', item: '연락처' },
+    ])
+    expect(claude.bodies).toHaveLength(1)
+    expect(claude.bodies[0]).toContain('지원자명')
+    expect(claude.bodies[0]).toContain('성명')
+    for (const secret of Object.values(values)) expect(claude.bodies[0]).not.toContain(secret)
+    expect(applyPicks(outline, picks, values, {}).edits).toEqual({ v1: '김가상', v2: '010-1234-5678' })
+  })
+
+  it('Claude가 도구를 부르지 않으면 고른 칸이 없다', async () => {
+    const claude = fakeClaude([{ type: 'text', text: '넣을 칸이 없습니다.' }], 'end_turn')
+    expect(await pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).toEqual([])
+  })
+
+  it('모양이 틀린 답은 받아들이지 않는다', async () => {
+    const claude = fakeClaude([{ type: 'tool_use', id: 'toolu_1', name: 'fill_blanks', input: { fills: [{ blank: 7 }] } }])
+    await expect(pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).rejects.toThrow(FormFileAgentError)
+  })
+
+  it('키가 맞지 않으면 까닭을 알려 준다', async () => {
+    const claude = fakeClaude([], 'end_turn', 401)
+    await expect(pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).rejects.toThrow('API 키가 맞지 않습니다')
+  })
+})

@@ -1,14 +1,18 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import ApiKeyBox from '../components/ApiKeyBox.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
 import Page, { EmptyState } from '../components/Page.tsx'
-import { addFormFile, db, deleteFormFile, loadFormFileBytes, loadProfile, saveFormEdits, type FormFileRecord } from '../db.ts'
+import { addFormFile, db, deleteFormFile, loadApiKey, loadFormFileBytes, loadProfile, saveFormEdits, type FormFileRecord } from '../db.ts'
+import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from '../domain/formDoc.ts'
+import { applyPicks, outlineDoc, OutlineError } from '../domain/formDocAi.ts'
 import { filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 import { FormFileError } from '../domain/zipFile.ts'
+import { FormFileAgentError, pickBlanks } from '../formFileAgent.ts'
 import { formFilePath } from '../paths.ts'
 import ProfilePanel from './ProfilePanel.tsx'
 
@@ -25,7 +29,8 @@ const problemOf = (error: unknown) =>
  * 양식 파일 화면. 내려받아 적어 내는 입사지원서 양식(docx, hwpx)을 올리면, 화면에서 보면서 고치고
  * 저장된 인적사항을 표의 빈 칸에 채운 뒤 다시 내려받는다.
  *
- * 올린 파일과 고친 내용은 이 브라우저(IndexedDB)에만 둔다. 어디로도 보내지 않는다.
+ * 올린 파일과 고친 내용은 이 브라우저(IndexedDB)에만 둔다. Claude API 키를 넣어 두고 AI로 채울 때만,
+ * 양식에 원래 적혀 있던 글과 빈 칸의 자리가 Claude로 간다. 내 정보의 내용과 사용자가 적은 글은 가지 않는다.
  */
 export default function FormFilePage() {
   const [params] = useSearchParams()
@@ -155,7 +160,7 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
       )}
       <p className="mt-4 text-xs text-stone-500">
         옛 한글 파일(.hwp)은 한글에서 <b>파일 &gt; 다른 이름으로 저장하기</b>로 형식을 HWPX로 바꿔 저장한 뒤 올려 주세요. PDF와 엑셀
-        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장하고 어디로도 보내지 않습니다.
+        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식에 적힌 칸 이름과 빈 칸의 자리가 Claude로 가고, 내 정보의 내용은 가지 않습니다.
       </p>
       <p className="mt-3 text-sm text-stone-600">
         양식이 없으면 예시로 써 볼 수 있습니다:{' '}
@@ -224,6 +229,14 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   // 방금 올린 파일이면 올리면서 채운 결과를 알린다.
   const [notice, setNotice] = useState(() => (arrived?.uploaded === true ? fillDocNotice(record.filled) : null))
   const [saving, setSaving] = useState(false)
+  // 아직 읽지 못했으면 undefined, 키가 없으면 빈 글
+  const apiKey = useLiveQuery(async () => (await loadApiKey()) ?? '')
+  const [aiBusy, setAiBusy] = useState(false)
+  const latest = useRef(filling)
+  useEffect(() => {
+    latest.current = filling
+  }, [filling])
+  const autoStarted = useRef(false)
 
   useEffect(() => {
     let live = true
@@ -273,6 +286,50 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         : fillDocNotice(result.filled),
     )
   }
+
+  /** Claude가 양식을 읽고 고른 빈 칸에 내 정보를 넣는다. 내용을 넣는 일은 이 브라우저 안에서 한다. */
+  const aiFill = async () => {
+    if (file === null || !apiKey || aiBusy) return
+    setAiBusy(true)
+    setNotice({ done: true, text: 'AI가 양식을 읽고 채울 칸을 고르는 중입니다…' })
+    try {
+      const { items, values } = agentItems(profile)
+      const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
+      const picks = await pickBlanks({ apiKey, items, outline: outline.text })
+      const now = latest.current
+      const result = applyPicks(outline, picks, values, now.edits)
+      setFilling({ edits: result.edits, filled: [...now.filled, ...result.filled] })
+      const labels = [...new Set(result.filled.map((one) => one.label))]
+      setNotice(
+        labels.length === 0
+          ? { done: false, text: 'AI가 양식을 읽었지만 내 정보를 넣을 빈 칸을 더 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' }
+          : {
+              done: true,
+              text: `AI가 양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. 틀린 칸이 있을 수 있으니 내용을 확인하고 고친 뒤 내려받으세요.`,
+            },
+      )
+    } catch (error) {
+      setNotice({
+        done: false,
+        text:
+          error instanceof OutlineError || error instanceof FormFileAgentError
+            ? error.message
+            : 'AI로 채우다가 문제가 생겼습니다. 다시 시도해 주세요.',
+      })
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  // 방금 올린 파일이고 키가 있으면, 누르지 않아도 AI가 한 번 읽고 채운다.
+  const canAuto = arrived?.uploaded === true && file !== null && Boolean(apiKey) && saved.length > 0
+  useEffect(() => {
+    if (!canAuto || autoStarted.current) return
+    autoStarted.current = true
+    void aiFill()
+    // 올린 직후 한 번만 한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canAuto])
 
   const reset = () => {
     if (!window.confirm('고친 내용과 자동입력으로 채운 내용을 모두 지우고 올린 파일의 처음 상태로 되돌릴까요?')) return
@@ -336,6 +393,31 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
           표에서 이름이 내 정보 항목과 같은 칸(성명, 연락처, E-mail 등)의 오른쪽이나 바로 아래 빈 칸에 채웁니다. 이미 글이 있는 칸은
           건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
         </p>
+        <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
+          <h3 className="text-sm font-semibold">AI로 채우기</h3>
+          <p className="mt-1 text-xs text-stone-500">
+            칸 이름이 내 정보 항목과 달라도(지원자명, H.P, 전자우편 등) Claude가 양식의 표를 읽고 알맞은 빈 칸을 골라 채웁니다. 키를 넣어
+            두면 파일을 올릴 때도 알아서 채웁니다.
+          </p>
+          {apiKey ? (
+            <button
+              id="ai-fill"
+              type="button"
+              onClick={() => void aiFill()}
+              disabled={blocked !== null || aiBusy}
+              className={`mt-3 w-full ${buttonClass.primary}`}
+            >
+              {aiBusy ? 'AI가 양식을 읽는 중…' : 'AI로 채우기'}
+            </button>
+          ) : null}
+          {apiKey !== undefined && (
+            <ApiKeyBox apiKey={apiKey} locked={aiBusy} id="form-api-key">
+              이 브라우저에만 저장하고 Claude API(Anthropic)로만 보냅니다. AI로 채울 때마다 내 계정에 API 사용료가 듭니다. Claude로
+              보내는 것은 양식에 원래 적혀 있던 글(칸 이름, 안내 글)과 빈 칸의 자리, 내 정보의 항목 이름과 내용의 종류입니다. 내 정보의
+              내용과 내가 적은 칸의 글은 보내지 않습니다.
+            </ApiKeyBox>
+          )}
+        </div>
       </ProfilePanel>
 
       <div className="lg:col-start-1">
