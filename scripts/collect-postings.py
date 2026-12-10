@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""공고 찾기가 세 사이트를 받지 못할 때 대신 쓸 인턴 공고를 사람인, 잡코리아, 링커리어에서 모아 src/domain/collected.json에 쓴다.
+"""공고 찾기가 세 사이트를 받지 못할 때 대신 쓸 인턴 공고를 사람인, 잡코리아, 링커리어에서 모아 src/postings/collected.json에 쓴다.
 
 Claude Code 세션(클라우드 VM)에서 돌린다. 세 사이트의 주소가 그 세션의 네트워크 설정에 허용되어 있어야 한다.
 
@@ -25,7 +25,7 @@ KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).date()
 EARLIEST_DEADLINE = TODAY + timedelta(days=4)
 PER_SITE = 2
-OUTPUT = Path(__file__).resolve().parent.parent / 'src' / 'domain' / 'collected.json'
+OUTPUT = Path(__file__).resolve().parent.parent / 'src' / 'postings' / 'collected.json'
 USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 # 분야 이름은 searchPrompt.ts의 CATEGORY_EXAMPLES와 같아야 한다. 값은 (제목에 있어야 하는 말, 있으면 안 되는 말).
