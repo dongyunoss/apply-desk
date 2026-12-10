@@ -35,12 +35,21 @@ export class OutlineError extends Error {}
  * 문단은 { id, text }, 표는 { table: 칸들 }이고 칸마다 자리(r, c)와 합친 크기(rs, cs)가 있다.
  * 칸에 문단이 하나면 칸에 바로 id와 text를 적고, 여럿이면 paras에 적는다. 표 안의 표는 inside에 있다.
  * id가 없는 문단은 고칠 수 없는 문단이다. secrets는 내 정보의 내용이다. 그 글이 든 문단은 내용을 가린다.
+ * open이면 가리지 않고 지금 적혀 있는 글을 그대로 보여 준다(내 정보의 내용까지 Claude에게 보여 주기로 했을 때).
  */
-export function outlineDoc(blocks: DocBlock[], edits: DocEdits, secrets: string[]): DocOutline {
+export function outlineDoc(blocks: DocBlock[], edits: DocEdits, secrets: string[], open = false): DocOutline {
   const targets = new Map<string, DocPara>()
   const hide = secrets.map((secret) => secret.trim()).filter((secret) => secret.length >= 2)
 
   const show = (para: DocPara): { id?: string; text: string } => {
+    // 내용까지 보여 주는 방식(open)에서는 지금 적혀 있는 글을 그대로 보여 준다. Claude가 이미 적힌 곳을 알아야 한다.
+    if (open) {
+      const now = (edits[para.key] ?? para.text).trim()
+      if (!para.editable || targets.size >= MAX_TARGETS) return { text: now }
+      const id = `p${targets.size + 1}`
+      targets.set(id, para)
+      return { id, text: now }
+    }
     // 사용자가 손댄 문단은 글을 보내지 않는다. 비워 둔 것이면 빈 칸으로 보여 준다.
     const edited = Object.hasOwn(edits, para.key)
     if (edited && !BLANK.test(edits[para.key])) return { text: HIDDEN }
@@ -196,4 +205,54 @@ export function plannedCells(outline: DocOutline, picks: DocPick[], values: Reco
     if (made !== null && !Object.hasOwn(planned, made.para.key)) planned[made.para.key] = [...new Set(made.items)].join(', ')
   }
   return planned
+}
+
+/** 참고 자료로 쓸 문서 하나를 글로 바꾼다. 표는 줄마다 칸을 " | "로 이어 적는다. 고친 내용이 들어간 글이다. */
+export function docText(blocks: DocBlock[], edits: DocEdits): string {
+  const lines = (list: DocBlock[]): string[] =>
+    list.flatMap((block) => {
+      if (block.kind === 'para') {
+        const text = (edits[block.key] ?? block.text).trim()
+        return text === '' ? [] : [text]
+      }
+      return block.rows.map((row) =>
+        row
+          .map((cell) => lines(cell.blocks).join(' / '))
+          .join(' | '),
+      )
+    })
+  return lines(blocks).join('\n')
+}
+
+/**
+ * Claude가 직접 쓴 글을 문단에 넣는다(내용까지 보여 주는 방식). pick.text가 그 문단에 들어갈 글 전체다.
+ * 모르는 문단, 고칠 수 없는 문단, 사용자가 이미 적은 문단, 원래 글과 같은 글은 건너뛴다.
+ */
+export function applyTexts(outline: DocOutline, picks: DocPick[], current: DocEdits): FillResult {
+  const edits: DocEdits = { ...current }
+  const filled: FillResult['filled'] = []
+  for (const pick of picks) {
+    const para = outline.targets.get(pick.blank)
+    if (para === undefined || !para.editable) continue
+    if (Object.hasOwn(edits, para.key) && !BLANK.test(edits[para.key])) continue
+    const text = pick.text.replace(/\r\n?/g, '\n').trimEnd()
+    if (BLANK.test(text) || text === para.text) continue
+    edits[para.key] = text
+    filled.push({ label: AI_LABEL, key: para.key })
+  }
+  return { edits, filled }
+}
+
+/** Claude가 직접 쓴 글로 채운 칸에 붙이는 이름 */
+export const AI_LABEL = 'AI 작성'
+
+/** Claude가 직접 쓴 글 가운데 지금 넣을 수 있는 것을, 문단의 key → 들어갈 글(앞부분)로 돌려준다. */
+export function plannedTexts(outline: DocOutline, picks: DocPick[], current: DocEdits): Record<string, string> {
+  const made = applyTexts(outline, picks, current)
+  return Object.fromEntries(
+    made.filled.map(({ key }) => {
+      const text = made.edits[key].replace(/\s+/g, ' ')
+      return [key, text.length > 60 ? `${text.slice(0, 60)}…` : text]
+    }),
+  )
 }

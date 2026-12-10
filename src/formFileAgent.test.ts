@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { agentItems } from './domain/agentPrompt.ts'
 import type { DocBlock, DocCell, DocPara } from './domain/formDoc.ts'
-import { applyPicks, outlineDoc, OutlineError, plannedCells, shapeValue, type DocOutline } from './domain/formDocAi.ts'
+import { AI_LABEL, applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, shapeValue, type DocOutline } from './domain/formDocAi.ts'
 import type { ProfileItem } from './domain/profile.ts'
-import { FORM_FILE_MODEL, FormFileAgentError, pickBlanks } from './formFileAgent.ts'
+import { FORM_FILE_MODEL, FormFileAgentError, pickBlanks, writeBlanks } from './formFileAgent.ts'
 
 /** 내 정보. 모두 가상의 값이다. */
 const profile: ProfileItem[] = [
@@ -212,5 +212,55 @@ describe('pickBlanks', () => {
   it('키가 맞지 않으면 까닭을 알려 준다', async () => {
     const claude = fakeClaude([], 'end_turn', 401)
     await expect(pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).rejects.toThrow('API 키가 맞지 않습니다')
+  })
+})
+
+describe('Claude 앱처럼 채우기', () => {
+  it('내용까지 보여 주는 방식에서는 지금 적혀 있는 글을 가리지 않고 보여 준다', () => {
+    const outline = outlineDoc(blocks, { v3: '내가 적은 메일' }, [], true)
+    expect(outline.text).toContain('내가 적은 메일')
+    expect(outline.text).toContain('김가상이 적어 둔 글')
+    expect(outline.text).not.toContain('(적혀 있음)')
+  })
+
+  it('참고 파일을 글로 바꾼다. 표는 줄마다 칸을 이어 적고, 고친 내용이 들어간다', () => {
+    expect(docText(blocks, { v1: '김가상' }).split('\n').slice(0, 2)).toEqual(['가상상사 입사지원서', '지원자명 | 김가상 | H.P | '])
+  })
+
+  it('Claude가 쓴 글을 문단에 넣는다. 사용자가 적은 곳, 고칠 수 없는 곳, 모르는 곳은 건너뛴다', () => {
+    const outline = outlineDoc(blocks, { v3: '내가 적은 메일' }, [], true)
+    const picks = [
+      { blank: idOf(outline, 'v1'), text: '(한글) 김가상  (영문) KIM GASANG' },
+      { blank: idOf(outline, 'v2'), text: '010-1234-5678\r\n' },
+      { blank: idOf(outline, 'v3'), text: '덮어쓰려는 글' },
+      { blank: 'p999', text: '모르는 곳' },
+      { blank: idOf(outline, 'v4'), text: '   ' },
+    ]
+    const result = applyTexts(outline, picks, { v3: '내가 적은 메일' })
+    expect(result.edits).toEqual({ v3: '내가 적은 메일', v1: '(한글) 김가상  (영문) KIM GASANG', v2: '010-1234-5678' })
+    expect(result.filled).toEqual([
+      { label: AI_LABEL, key: 'v1' },
+      { label: AI_LABEL, key: 'v2' },
+    ])
+    expect(plannedTexts(outline, picks, { v3: '내가 적은 메일' })).toEqual({ v1: '(한글) 김가상 (영문) KIM GASANG', v2: '010-1234-5678' })
+  })
+
+  it('내 정보의 내용과 참고 파일의 글, 양식 전체를 보내고 Claude가 쓴 글을 돌려준다', async () => {
+    const outline = outlineDoc(blocks, {}, [], true)
+    const claude = fakeClaude([
+      { type: 'tool_use', id: 'toolu_1', name: 'fill_blanks', input: { fills: [{ blank: idOf(outline, 'v1'), text: '김가상' }], missing: ['주소'] } },
+    ])
+    const result = await writeBlanks({
+      apiKey: 'test-key-0000',
+      profile: [{ name: '성명', value: '김가상' }],
+      references: [{ name: '전에 낸 지원서.docx', text: '학교 | 가상대학교' }],
+      outline: outline.text,
+      fetch: claude.fetch,
+    })
+    expect(result).toEqual({ picks: [{ blank: idOf(outline, 'v1'), text: '김가상' }], missing: ['주소'] })
+    expect(claude.bodies[0]).toContain('김가상')
+    expect(claude.bodies[0]).toContain('가상대학교')
+    expect(claude.bodies[0]).toContain('전에 낸 지원서.docx')
+    expect(claude.bodies[0]).toContain('지원자명')
   })
 })

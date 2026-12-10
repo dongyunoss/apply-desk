@@ -8,11 +8,11 @@ import { addFormFile, db, deleteFormFile, loadApiKey, loadFormFileBytes, loadPro
 import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from '../domain/formDoc.ts'
-import { applyPicks, outlineDoc, OutlineError, plannedCells, type DocOutline, type DocPick } from '../domain/formDocAi.ts'
+import { applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, AI_LABEL, type DocOutline, type DocPick } from '../domain/formDocAi.ts'
 import { filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 import { FormFileError } from '../domain/zipFile.ts'
-import { FormFileAgentError, pickBlanks } from '../formFileAgent.ts'
+import { FormFileAgentError, pickBlanks, writeBlanks } from '../formFileAgent.ts'
 import { formFilePath } from '../paths.ts'
 import ProfilePanel from './ProfilePanel.tsx'
 
@@ -160,7 +160,7 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
       )}
       <p className="mt-4 text-xs text-stone-500">
         옛 한글 파일(.hwp)은 한글에서 <b>파일 &gt; 다른 이름으로 저장하기</b>로 형식을 HWPX로 바꿔 저장한 뒤 올려 주세요. PDF와 엑셀
-        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식에 원래 적혀 있던 글이 Claude로 가고, 내 정보의 내용은 가지 않습니다.
+        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식의 글이 Claude로 가고, “Claude 앱처럼 채우기”를 켜 두면 내 정보의 내용과 참고 파일의 글도 갑니다.
       </p>
       <p className="mt-3 text-sm text-stone-600">
         양식이 없으면 예시로 써 볼 수 있습니다:{' '}
@@ -226,6 +226,8 @@ interface Plan {
   outline: DocOutline
   picks: DocPick[]
   missing: string[]
+  /** Claude가 내 정보의 내용과 참고 파일을 보고 글을 직접 쓴 것인지. 아니면 picks는 항목의 틀이다. */
+  smart: boolean
 }
 
 /** 양식 파일 하나를 보면서 고치는 칸. 고친 내용은 바로 저장한다. */
@@ -247,6 +249,11 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   }, [filling])
   const autoStarted = useRef(false)
   const [plan, setPlan] = useState<Plan | null>(null)
+  // Claude 앱처럼 채우기: 내 정보의 내용과 참고 파일을 Claude에게 보여 주고 글을 직접 쓰게 한다.
+  const [smart, setSmart] = useState(true)
+  // 참고 자료로 쓸 수 있는 다른 양식 파일들. 빼기로 한 것은 skipped에 적는다.
+  const others = useLiveQuery(async () => (await db.files.toArray()).filter((one) => one.id !== record.id), [record.id])
+  const [skipped, setSkipped] = useState<number[]>([])
 
   useEffect(() => {
     let live = true
@@ -284,10 +291,29 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const blocked = file === null ? '양식을 읽고 나면 누를 수 있습니다.' : saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : aiBusy ? 'AI가 양식을 읽는 중입니다. 끝나면 누를 수 있습니다.' : null
 
   const { items, values } = useMemo(() => agentItems(profile), [profile])
+  const cellsOf = (one: Plan, edits: DocEdits) =>
+    one.smart ? plannedTexts(one.outline, one.picks, edits) : plannedCells(one.outline, one.picks, values, edits)
   const planned = useMemo(
-    () => (plan === null ? {} : plannedCells(plan.outline, plan.picks, values, filling.edits)),
+    () => (plan === null ? {} : cellsOf(plan, filling.edits)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [plan, values, filling.edits],
   )
+
+  /** 참고 자료로 고른 파일들을 글로 읽는다. 읽지 못한 파일은 뺀다. */
+  const readReferences = async () => {
+    const references: Array<{ name: string; text: string }> = []
+    for (const other of (others ?? []).filter((one) => !skipped.includes(one.id))) {
+      try {
+        const bytes = await loadFormFileBytes(other.id)
+        if (bytes === undefined) continue
+        const text = docText((await openFormFile(other.name, bytes)).blocks, other.edits)
+        if (text.trim() !== '') references.push({ name: other.name, text: text.slice(0, 80_000) })
+      } catch {
+        // 읽지 못하는 파일은 참고하지 않는다.
+      }
+    }
+    return references
+  }
   const moreOf = (missing: string[]) =>
     missing.length === 0 ? '' : ` 양식에는 있지만 내 정보에 없는 항목: ${missing.join(', ')}. 내 정보에 이 이름으로 적어 두면 다음에 채워집니다.`
   const problemText = (error: unknown) =>
@@ -302,18 +328,25 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     setAiBusy(true)
     if (!quiet) setNotice({ done: true, text: 'AI가 양식 전체를 읽고 채울 수 있는 자리를 찾는 중입니다. 양식이 길면 1분쯤 걸릴 수 있습니다…' })
     try {
-      const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
-      const found: Plan = { outline, ...(await pickBlanks({ apiKey, items, outline: outline.text })) }
+      let found: Plan
+      if (smart) {
+        // Claude 앱처럼: 내 정보의 내용과 참고 파일, 양식에 지금 적혀 있는 글을 모두 보여 주고 글을 직접 쓰게 한다.
+        const outline = outlineDoc(file.blocks, latest.current.edits, [], true)
+        const mine = profile.filter((item) => item.label.trim() !== '' && item.value.trim() !== '').map((item) => ({ name: item.label.trim(), value: item.value }))
+        found = { outline, smart: true, ...(await writeBlanks({ apiKey, profile: mine, references: await readReferences(), outline: outline.text })) }
+      } else {
+        const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
+        found = { outline, smart: false, ...(await pickBlanks({ apiKey, items, outline: outline.text })) }
+      }
       setPlan(found)
       if (!quiet) {
-        const cells = plannedCells(outline, found.picks, values, latest.current.edits)
-        const labels = [...new Set(Object.values(cells).flatMap((one) => one.split(', ')))]
+        const count = Object.keys(cellsOf(found, latest.current.edits)).length
         setNotice(
-          labels.length === 0
-            ? { done: false, text: 'AI가 양식을 읽었지만 내 정보로 채울 수 있는 빈 칸을 찾지 못했습니다.' + moreOf(found.missing) }
+          count === 0
+            ? { done: false, text: 'AI가 양식을 읽었지만 채울 수 있는 자리를 찾지 못했습니다.' + moreOf(found.missing) }
             : {
                 done: true,
-                text: `AI가 채울 수 있는 칸 ${Object.keys(cells).length}곳을 찾았습니다(${labels.join(', ')}). 파란 점선으로 표시한 칸입니다. 자동입력을 누르면 채워집니다.${moreOf(found.missing)}`,
+                text: `AI가 채울 수 있는 칸 ${count}곳을 찾았습니다. 파란 점선으로 표시한 칸이고, 들어갈 글이 작게 보입니다. 자동입력을 누르면 채워집니다.${moreOf(found.missing)}`,
               },
         )
       }
@@ -345,7 +378,9 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
       latest.current = { edits, filled }
       const ready = plan ?? (await analyze(true))
       if (ready === null) return
-      const ai = applyPicks(ready.outline, ready.picks, values, latest.current.edits)
+      const ai = ready.smart
+        ? applyTexts(ready.outline, ready.picks, latest.current.edits)
+        : applyPicks(ready.outline, ready.picks, values, latest.current.edits)
       edits = ai.edits
       filled = [...latest.current.filled, ...ai.filled]
       added = [...plain.filled, ...ai.filled]
@@ -353,8 +388,14 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     }
     setFilling({ edits, filled })
     const labels = [...new Set(added.map((one) => one.label))]
+    const written = added.filter((one) => one.label === AI_LABEL).length
     setNotice(
-      labels.length === 0
+      written > 0
+        ? {
+            done: true,
+            text: `AI가 양식의 ${new Set(added.map((one) => one.key)).size}곳을 채웠습니다. 초록색으로 표시한 칸입니다. AI가 쓴 글이니 틀린 곳이 없는지 꼭 확인하고 고친 뒤 내려받으세요.${more}`,
+          }
+        : labels.length === 0
         ? { done: false, text: (standing.length > 0 ? '더 채울 칸을 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' : fillDocNotice([]).text) + more }
         : {
             done: true,
@@ -439,10 +480,57 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">AI로 채우기</h3>
           <p className="mt-1 text-xs text-stone-500">
-            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 파일 전체를 처음부터 끝까지 읽고 내 정보가 들어갈 자리를 찾아 파란
-            점선으로 표시합니다. 표의 빈 칸뿐 아니라 표 밖의 글, 글 사이에 적을 자리가 있는 곳(성명 : ____ (인))도 찾고, 칸 이름이 내 정보
-            항목과 달라도 찾습니다. 위의 자동입력을 누르면 그 자리들이 채워집니다.
+            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 파일 전체를 처음부터 끝까지 읽고 채울 자리와 들어갈 글을 정해 파란
+            점선으로 표시합니다. 위의 자동입력을 누르면 그대로 채워집니다.
           </p>
+          {apiKey ? (
+            <div className="mt-3 rounded-md border border-stone-200 p-3 text-xs">
+              <label className="flex items-start gap-2 font-medium text-stone-800">
+                <input
+                  id="ai-smart"
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={smart}
+                  disabled={aiBusy}
+                  onChange={(event) => {
+                    setSmart(event.target.checked)
+                    setPlan(null)
+                  }}
+                />
+                <span>Claude 앱처럼 채우기 (내 정보의 내용과 참고 파일을 Claude에게 보여 주기)</span>
+              </label>
+              <p className="mt-1 text-stone-500">
+                켜면 Claude가 내 정보의 내용과 아래에서 고른 파일을 직접 읽고, 칸마다 들어갈 글을 양식에 맞춰 직접 씁니다(이름을 한글·영문
+                칸에 나누기, 날짜 모양 맞추기, 학력·경력 줄 채우기, 여럿 가운데 고르기). 끄면 Claude는 항목 이름만 보고 자리만 고르며,
+                내 정보의 내용은 Claude로 가지 않습니다.
+              </p>
+              {smart && (others ?? []).length > 0 && (
+                <div id="ai-references" className="mt-2">
+                  <p className="font-medium text-stone-800">참고할 파일 (전에 작성한 지원서, 이력서)</p>
+                  {(others ?? []).map((other) => (
+                    <label key={other.id} className="mt-1 flex items-start gap-2 text-stone-700">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={!skipped.includes(other.id)}
+                        disabled={aiBusy}
+                        onChange={(event) => {
+                          setSkipped((now) => (event.target.checked ? now.filter((id) => id !== other.id) : [...now, other.id]))
+                          setPlan(null)
+                        }}
+                      />
+                      <span className="break-all">{other.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {smart && (others ?? []).length === 0 && (
+                <p className="mt-2 text-stone-500">
+                  전에 작성한 지원서나 이력서(docx, hwpx)를 양식 파일에 먼저 올려 두면, Claude가 그 내용을 읽고 이 양식을 채웁니다.
+                </p>
+              )}
+            </div>
+          ) : null}
           {apiKey ? (
             <button
               id="ai-fill"
@@ -456,9 +544,9 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
           ) : null}
           {apiKey !== undefined && (
             <ApiKeyBox apiKey={apiKey} locked={aiBusy} id="form-api-key">
-              이 브라우저에만 저장하고 Claude API(Anthropic)로만 보냅니다. AI로 채울 때마다 내 계정에 API 사용료가 듭니다. Claude로
-              보내는 것은 양식에 원래 적혀 있던 글 전체와 표의 짜임, 내 정보의 항목 이름과 내용의 종류입니다. 내 정보의
-              내용과 내가 적은 칸의 글은 보내지 않습니다.
+              이 브라우저에만 저장하고 Claude API(Anthropic)로만 보냅니다. AI가 양식을 읽을 때마다 내 계정에 API 사용료가 듭니다.
+              &ldquo;Claude 앱처럼 채우기&rdquo;를 켜 두면 양식에 적힌 글 전체, 내 정보의 내용, 참고하라고 고른 파일의 글이 Claude로 갑니다.
+              끄면 양식에 원래 적혀 있던 글과 내 정보의 항목 이름·종류만 가고, 내 정보의 내용과 내가 적은 칸의 글은 가지 않습니다.
             </ApiKeyBox>
           )}
         </div>
@@ -592,7 +680,7 @@ function Para({ para, value, filled, plan, top, onChange }: ParaProps) {
       data-key={para.key}
       data-filled={filled ? 'true' : undefined}
       data-plan={plan}
-      title={plan === undefined ? undefined : `자동입력을 누르면 ${plan} 항목이 들어갑니다.`}
+      title={plan === undefined ? undefined : `자동입력을 누르면 들어갑니다: ${plan}`}
       role="textbox"
       aria-multiline="true"
       contentEditable="plaintext-only"
