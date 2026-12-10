@@ -54,6 +54,8 @@ export interface FormFileRecord {
   filled: FillResult['filled']
   /** 올린 시각(ISO 8601) */
   savedAt: string
+  /** 옛 Word 파일(.doc)을 docx로 바꿔 넣은 것이면 'doc'. 이름과 내용은 바꾼 뒤의 것이다. */
+  convertedFrom?: 'doc'
 }
 
 /** 올린 양식 파일의 원래 내용. 고친 내용은 내려받을 때 여기에 입혀 새 파일을 만든다. */

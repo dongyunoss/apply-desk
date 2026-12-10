@@ -73,19 +73,19 @@ describe.each(['sample-form.docx', 'sample-form.hwpx'])('openFormFile: %s', (nam
 })
 
 describe('openFormFile: 읽지 못하는 파일', () => {
-  it('옛 hwp, doc 파일은 새 형식으로 저장해 올리라고 알린다', async () => {
+  it('옛 hwp 파일과 읽을 수 없는 doc 파일은 새 형식으로 저장해 올리라고 알린다', async () => {
     const old = bytesOf(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1)
     await expect(openFormFile('지원서.hwp', old)).rejects.toThrow('hwpx')
     await expect(openFormFile('지원서.HWP', old)).rejects.toThrow('다른 이름으로 저장하기')
     await expect(openFormFile('지원서.doc', old)).rejects.toThrow('docx')
     await expect(openFormFile('지원서.docx', old)).rejects.toThrow('암호')
-    await expect(openFormFile('지원서.xls', old)).rejects.toThrow('docx, hwpx 파일만')
+    await expect(openFormFile('지원서.xls', old)).rejects.toThrow('docx, hwpx, doc 파일만')
   })
 
   it('PDF, 엑셀, 그 밖의 파일은 받지 않는다', async () => {
     await expect(openFormFile('지원서.pdf', bytesOf(0x25, 0x50, 0x44, 0x46, 0x2d))).rejects.toThrow('PDF')
-    await expect(openFormFile('지원서.xlsx', zip({ 'xl/workbook.xml': '<workbook/>' }))).rejects.toThrow('docx, hwpx 파일만')
-    await expect(openFormFile('메모.txt', new TextEncoder().encode('그냥 글'))).rejects.toThrow('docx, hwpx 파일만')
+    await expect(openFormFile('지원서.xlsx', zip({ 'xl/workbook.xml': '<workbook/>' }))).rejects.toThrow('docx, hwpx, doc 파일만')
+    await expect(openFormFile('메모.txt', new TextEncoder().encode('그냥 글'))).rejects.toThrow('docx, hwpx, doc 파일만')
     await expect(openFormFile('빈 파일.docx', new Uint8Array(new ArrayBuffer(0)))).rejects.toThrow('빈 파일')
   })
 

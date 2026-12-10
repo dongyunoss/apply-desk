@@ -9,7 +9,7 @@ import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from '../domain/formDoc.ts'
 import { applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, AI_LABEL, type DocOutline, type DocPick } from '../domain/formDocAi.ts'
-import { filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
+import { convertOldWord, filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 import { FormFileError } from '../domain/zipFile.ts'
 import { FormFileAgentError, pickBlanks, writeBlanks } from '../formFileAgent.ts'
@@ -69,7 +69,7 @@ export default function FormFilePage() {
   return (
     <Page
       title="양식 파일"
-      description="내려받아 적어 내는 입사지원서 양식(docx, hwpx)을 올리면, 보면서 고치고 저장된 인적사항을 자동으로 채워 다시 내려받을 수 있습니다."
+      description="내려받아 적어 내는 입사지원서 양식(docx, hwpx, doc)을 올리면, 보면서 고치고 저장된 인적사항을 자동으로 채워 다시 내려받을 수 있습니다."
     >
       <div className="space-y-6">
         <Upload profile={data.profile} />
@@ -86,10 +86,16 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
   const [over, setOver] = useState(false)
   const navigate = useNavigate()
 
-  const take = async (name: string, bytes: Uint8Array<ArrayBuffer>) => {
+  const take = async (given: string, uploaded: Uint8Array<ArrayBuffer>) => {
+    // 옛 Word 파일(.doc)은 docx로 바꿔서 넣어 둔다. 그 뒤로는 docx와 똑같이 다룬다.
+    const converted = convertOldWord(given, uploaded)
+    const { name, bytes } = converted ?? { name: given, bytes: uploaded }
     const file = await openFormFile(name, bytes)
     const { edits, filled } = fillDoc(file.blocks, buildAutofillEntries(profile), {})
-    const id = await addFormFile({ name, kind: file.kind, size: bytes.length, edits, filled }, bytes)
+    const id = await addFormFile(
+      { name, kind: file.kind, size: bytes.length, edits, filled, ...(converted === null ? {} : { convertedFrom: 'doc' as const }) },
+      bytes,
+    )
     await navigate(formFilePath(id), { state: { uploaded: true } })
   }
 
@@ -147,7 +153,8 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
     >
       <p className="font-medium">입사지원서 양식 파일 올리기</p>
       <p className="mt-1 text-sm text-stone-600">
-        Word 파일(.docx)과 한글 파일(.hwpx)을 올릴 수 있습니다. 파일을 여기로 끌어다 놓아도 됩니다.
+        Word 파일(.docx, 옛 .doc)과 한글 파일(.hwpx)을 올릴 수 있습니다. 옛 Word 파일(.doc)은 docx로 바꿔 읽습니다. 파일을 여기로
+        끌어다 놓아도 됩니다.
       </p>
       <label className={`mt-4 cursor-pointer ${buttonClass.primary} ${busy ? 'pointer-events-none bg-stone-300' : ''}`}>
         {busy ? '읽는 중…' : '파일 고르기'}
@@ -454,6 +461,12 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
           <p id="form-changed" className="mt-1 text-sm text-stone-500">
             {changed === 0 ? '아직 고친 칸이 없습니다.' : `고친 칸 ${changed}곳. 고친 내용은 이 브라우저에 바로 저장됩니다.`}
           </p>
+          {record.convertedFrom === 'doc' && (
+            <p id="form-converted" className="mt-1 text-xs text-amber-700">
+              옛 Word 파일(.doc)을 docx로 바꿔 읽었습니다. 글과 표의 짜임은 그대로 옮겼지만 그림, 글꼴, 선의 모양 같은 꾸밈은 원래 파일과
+              다를 수 있고, 내려받는 파일은 .docx입니다. 원래 모양 그대로 내야 하면 Word에서 .docx로 다시 저장해 올리세요.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={reset} disabled={changed === 0} className={buttonClass.secondary}>
@@ -526,7 +539,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
               )}
               {smart && (others ?? []).length === 0 && (
                 <p className="mt-2 text-stone-500">
-                  전에 작성한 지원서나 이력서(docx, hwpx)를 양식 파일에 먼저 올려 두면, Claude가 그 내용을 읽고 이 양식을 채웁니다.
+                  전에 작성한 지원서나 이력서(docx, hwpx, doc)를 양식 파일에 먼저 올려 두면, Claude가 그 내용을 읽고 이 양식을 채웁니다.
                 </p>
               )}
             </div>

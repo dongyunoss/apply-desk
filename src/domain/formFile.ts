@@ -1,3 +1,4 @@
+import { docToDocx } from './docBinary.ts'
 import { readDocxPart, type FormPart } from './docxForm.ts'
 import type { DocBlock, DocEdits, FormKind } from './formDoc.ts'
 import { NO_STYLES, readHwpxPart, readHwpxStyles } from './hwpxForm.ts'
@@ -17,13 +18,13 @@ export interface FormFile {
 export const MAX_FORM_FILE_BYTES = 20 * 1024 * 1024
 
 /** 파일을 고르는 창에서 보여 줄 확장자 */
-export const FORM_FILE_ACCEPT = '.docx,.hwpx'
+export const FORM_FILE_ACCEPT = '.docx,.hwpx,.doc'
 
-const ONLY_THESE = 'docx, hwpx 파일만 올릴 수 있습니다.'
+const ONLY_THESE = 'docx, hwpx, doc 파일만 올릴 수 있습니다.'
 const HWP = `옛 한글 파일(.hwp)은 읽을 수 없습니다. 한글에서 파일 > 다른 이름으로 저장하기를 눌러 파일 형식을 "한글 표준 문서 (*.hwpx)"로 바꿔 저장한 뒤 올려 주세요.`
-const DOC = '옛 Word 파일(.doc)은 읽을 수 없습니다. Word에서 다른 이름으로 저장을 눌러 파일 형식을 "Word 문서 (*.docx)"로 바꿔 저장한 뒤 올려 주세요.'
+const DOC = '이 .doc 파일은 읽을 수 없습니다. Word에서 다른 이름으로 저장을 눌러 파일 형식을 "Word 문서 (*.docx)"로 바꿔 저장한 뒤 올려 주세요.'
 const LOCKED = '암호가 걸린 파일은 읽을 수 없습니다. 암호를 풀어 다시 저장한 뒤 올려 주세요.'
-const BROKEN = '양식 파일을 읽을 수 없습니다. 파일이 깨졌거나 docx, hwpx 파일이 아닙니다.'
+const BROKEN = '양식 파일을 읽을 수 없습니다. 파일이 깨졌거나 docx, hwpx, doc 파일이 아닙니다.'
 
 const startsWith = (bytes: Uint8Array, magic: number[]) => magic.every((byte, at) => bytes[at] === byte)
 const extension = (name: string) => /\.([^.]+)$/.exec(name)?.[1].toLowerCase() ?? ''
@@ -52,8 +53,22 @@ async function docxMainPart(parts: Map<string, ZipPart>): Promise<string | undef
   return parts.has('word/document.xml') ? 'word/document.xml' : undefined
 }
 
+/** 옛 방식의 파일(파일 안에 작은 파일 시스템이 든 것)인지 본다. doc, hwp, 암호를 건 docx가 이렇다. */
+const isOldContainer = (bytes: Uint8Array) => startsWith(bytes, [0xd0, 0xcf, 0x11, 0xe0])
+
 /**
- * 올린 양식 파일을 읽는다. docx와 hwpx만 읽는다.
+ * 올린 파일이 옛 Word 파일(.doc)이면 docx로 바꿔 돌려준다. 이름의 확장자도 .docx로 바꾼다. 아니면 null.
+ * 글과 표의 짜임은 옮기지만 그림, 글꼴, 선의 모양 같은 꾸밈은 옮기지 못한다(docBinary.ts).
+ * 읽을 수 없는 doc이면 사용자에게 보여 줄 말을 담은 FormFileError를 던진다.
+ */
+export function convertOldWord(name: string, bytes: Uint8Array<ArrayBuffer>): { name: string; bytes: Uint8Array<ArrayBuffer> } | null {
+  if (!isOldContainer(bytes) || extension(name) !== 'doc') return null
+  if (bytes.length > MAX_FORM_FILE_BYTES) throw new FormFileError('20MB보다 큰 파일은 올릴 수 없습니다.')
+  return { name: `${name.slice(0, name.lastIndexOf('.'))}.docx`, bytes: docToDocx(bytes) }
+}
+
+/**
+ * 올린 양식 파일을 읽는다. docx와 hwpx를 읽고, 옛 Word 파일(.doc)은 docx로 바꿔 읽는다.
  * 읽지 못하는 파일이면 사용자에게 보여 줄 말을 담은 FormFileError를 던진다.
  */
 export async function openFormFile(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<FormFile> {
@@ -61,9 +76,12 @@ export async function openFormFile(name: string, bytes: Uint8Array<ArrayBuffer>)
   if (bytes.length > MAX_FORM_FILE_BYTES) throw new FormFileError('20MB보다 큰 파일은 올릴 수 없습니다.')
 
   const ext = extension(name)
-  if (startsWith(bytes, [0xd0, 0xcf, 0x11, 0xe0])) {
-    // 옛 방식의 파일(hwp, doc)이거나, 암호를 건 docx다.
-    throw new FormFileError(ext === 'hwp' ? HWP : ext === 'doc' ? DOC : ext === 'docx' || ext === 'hwpx' ? LOCKED : ONLY_THESE)
+  if (isOldContainer(bytes)) {
+    // 옛 Word 파일은 docx로 바꿔 읽는다. 내려받는 파일도 docx다.
+    const converted = convertOldWord(name, bytes)
+    if (converted !== null) return openFormFile(converted.name, converted.bytes)
+    // 옛 한글 파일이거나, 암호를 건 docx다.
+    throw new FormFileError(ext === 'hwp' ? HWP : ext === 'docx' || ext === 'hwpx' ? LOCKED : ONLY_THESE)
   }
   if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46])) {
     throw new FormFileError(`PDF 파일은 채울 수 없습니다. ${ONLY_THESE}`)
