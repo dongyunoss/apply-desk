@@ -29,15 +29,19 @@ export interface PostingAnswers {
   overrides: Record<string, string>
 }
 
-/** 앱 설정. 지금은 Claude로 찾기에 쓰는 Claude API 키 하나뿐이다. */
+/**
+ * 앱 설정.
+ * apiKey는 Claude로 찾기와 AI 자동입력에 쓰는 Claude API 키다.
+ * autoFill은 지원하기 화면에서 누르지 않아도 채우기를 껐을 때만 'off'로 남는다.
+ */
 interface SettingRecord {
-  name: 'apiKey'
+  name: 'apiKey' | 'autoFill'
   value: string
 }
 
 /**
  * 모든 데이터는 이 기기 브라우저의 IndexedDB에만 저장한다. 이 파일에는 밖으로 보내는 코드가 없다.
- * API 키는 Claude로 찾기(postingSearch.ts)가 Claude API를 부를 때만 쓴다.
+ * API 키는 Claude로 찾기(postingSearch.ts)와 AI 자동입력(formAgent.ts)이 Claude API를 부를 때만 쓴다.
  */
 export const db = new Dexie('apply-desk') as Dexie & {
   postings: EntityTable<SavedPosting, 'url'>
@@ -131,4 +135,14 @@ export async function saveApiKey(key: string): Promise<void> {
 
 export async function deleteApiKey(): Promise<void> {
   await db.settings.delete('apiKey')
+}
+
+/** 지원하기 화면에서 지원서 칸이 보이면 누르지 않아도 채울지. 끈 적이 없으면 켜져 있다. */
+export async function loadAutoFill(): Promise<boolean> {
+  return (await db.settings.get('autoFill'))?.value !== 'off'
+}
+
+export async function saveAutoFill(on: boolean): Promise<void> {
+  if (on) await db.settings.delete('autoFill')
+  else await db.settings.put({ name: 'autoFill', value: 'off' })
 }

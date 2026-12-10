@@ -2,7 +2,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import type { PageAnswer, PageCommand } from '../domain/pageAgent.ts'
-import { AGENT_EXTENSION_VERSION, EXTENSION_VERSION, extensionFiles, versionAtLeast } from './extensionFiles.ts'
+import {
+  AGENT_EXTENSION_VERSION,
+  AUTO_EXTENSION_VERSION,
+  EXTENSION_VERSION,
+  extensionFiles,
+  versionAtLeast,
+} from './extensionFiles.ts'
 
 const file = (name: string, appUrl = 'https://dongyunoss.github.io/apply-desk/') => {
   const found = extensionFiles(appUrl).find((entry) => entry.name === name)
@@ -11,11 +17,12 @@ const file = (name: string, appUrl = 'https://dongyunoss.github.io/apply-desk/')
 }
 
 describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
-  it('파일 다섯 개를 만든다', () => {
+  it('파일 여섯 개를 만든다', () => {
     expect(extensionFiles('https://dongyunoss.github.io/apply-desk/').map((entry) => entry.name)).toEqual([
       'manifest.json',
       'background.js',
       'bridge.js',
+      'watch.js',
       'fill.js',
       'agent.js',
     ])
@@ -34,6 +41,12 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
     ])
     expect(manifest.content_scripts).toEqual([
       { matches: ['https://dongyunoss.github.io/apply-desk/*'], js: ['bridge.js'], run_at: 'document_start' },
+      {
+        matches: ['https://*.saramin.co.kr/*', 'https://*.jobkorea.co.kr/*', 'https://*.linkareer.com/*'],
+        js: ['watch.js'],
+        run_at: 'document_idle',
+        all_frames: true,
+      },
     ])
     expect(manifest.background).toEqual({ service_worker: 'background.js' })
   })
@@ -60,8 +73,10 @@ describe('extensionFiles: 화면과 주고받는 말', () => {
     expect(background).toContain("importScripts('fill.js', 'agent.js')")
   })
 
-  it('확장 프로그램은 탭의 맨 위 페이지에 붙은 자기 스크립트가 보낸 요청만 받는다', () => {
-    expect(file('background.js')).toContain('sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0')
+  it('양식이 바뀌었다는 알림도 같은 말을 쓴다', () => {
+    expect(file('watch.js')).toContain("chrome.runtime.sendMessage({ kind: 'page-changed' }")
+    expect(file('background.js')).toContain("message.kind === 'page-changed'")
+    expect(file('bridge.js')).toContain("window.postMessage({ applyDesk: 'page-changed' }, location.origin)")
   })
 
   it('화면 자신이 보낸 요청만 받는다', () => {
@@ -77,7 +92,7 @@ describe('fill.js: 채용 사이트 페이지 안에서 도는 코드', () => {
 
   /** fill.js를 실행해 applyDeskFill을 꺼낸다. inFrame이면 프레임 안에서 도는 것처럼 꾸민다. */
   const load = (inFrame: boolean) => {
-    const self: { applyDeskFill?: (list: typeof entries) => string[] | null } = {}
+    const self: { applyDeskFill?: (list: typeof entries, withTop?: boolean) => string[] | null } = {}
     const fakeWindow = inFrame ? { top: {} } : undefined
     new Function('self', 'window', file('fill.js'))(self, fakeWindow ?? window)
     if (self.applyDeskFill === undefined) throw new Error('applyDeskFill이 없습니다')
@@ -102,6 +117,12 @@ describe('fill.js: 채용 사이트 페이지 안에서 도는 코드', () => {
     expect([value('n'), value('e')]).toEqual(['', ''])
   })
 
+  it('다른 탭에 열린 채용 사이트 페이지는 맨 위 페이지도 채운다', () => {
+    document.body.innerHTML = form
+    expect(load(false)(entries, true)).toEqual(['성명', '이메일'])
+    expect(value('n')).toBe('김가상')
+  })
+
   it('채울 칸이 없는 프레임에는 알림을 띄우지 않는다', () => {
     document.body.innerHTML = '<label for="x">추천인</label><input id="x">'
     expect(load(true)(entries)).toEqual([])
@@ -112,7 +133,7 @@ describe('fill.js: 채용 사이트 페이지 안에서 도는 코드', () => {
 describe('agent.js: AI 자동입력이 채용 사이트 페이지 안에서 돌리는 코드', () => {
   /** agent.js를 실행해 applyDeskAgent를 꺼낸다. inFrame이면 프레임 안에서 도는 것처럼 꾸민다. */
   const load = (inFrame: boolean) => {
-    const self: { applyDeskAgent?: (command: PageCommand) => Promise<PageAnswer> | null } = {}
+    const self: { applyDeskAgent?: (command: PageCommand, withTop?: boolean) => Promise<PageAnswer> | null } = {}
     new Function('self', 'window', file('agent.js'))(self, inFrame ? { top: {} } : window)
     if (self.applyDeskAgent === undefined) throw new Error('applyDeskAgent가 없습니다')
     return self.applyDeskAgent
@@ -145,6 +166,112 @@ describe('agent.js: AI 자동입력이 채용 사이트 페이지 안에서 돌�
     document.body.innerHTML = '<label for="n">지원자명</label><input id="n">'
     expect(load(false)({ kind: 'look', secrets: [] })).toBeNull()
   })
+
+  it('다른 탭에 열린 채용 사이트 페이지는 맨 위 페이지도 읽는다', async () => {
+    document.body.innerHTML = '<label for="n">지원자명</label><input id="n">'
+    const looked = await load(false)({ kind: 'look', secrets: [] }, true)
+    expect(looked).toMatchObject({ kind: 'look', page: { fields: [{ label: '지원자명' }] } })
+  })
+})
+
+describe('background.js: 요청을 받아 채용 사이트 페이지로 보내는 코드', () => {
+  const APP_URL = 'https://dongyunoss.github.io/apply-desk/'
+  type Listener = (message: unknown, sender: object, respond: (answer: unknown) => void) => unknown
+  interface Injection {
+    target: { tabId: number; allFrames: boolean }
+    args: unknown[]
+    injectImmediately: boolean
+  }
+
+  /** background.js를 가짜 chrome으로 실행한다. tabs는 열려 있는 탭들이다. */
+  const start = (tabs: Array<{ id: number; url: string; discarded?: boolean }>) => {
+    const injections: Injection[] = []
+    const sent: Array<{ tabId: number; message: unknown; options: unknown }> = []
+    let listener: Listener | undefined
+    // 브라우저의 주소 규칙처럼, "*.사이트"는 그 사이트 자체와 그 아래의 모든 주소에 맞는다.
+    const matches = (url: string, pattern: string) =>
+      new RegExp(
+        `^${pattern
+          .replace(/[.+?^${}()|[\]\\/]/g, '\\$&')
+          .replace('\\/\\/*\\.', '\\/\\/(.*\\.)?')
+          .replace(/\*/g, '.*')}$`,
+      ).test(url)
+    const chrome = {
+      runtime: {
+        id: 'ext',
+        getManifest: () => JSON.parse(file('manifest.json', APP_URL)),
+        onMessage: { addListener: (added: Listener) => (listener = added) },
+      },
+      tabs: {
+        query: async ({ url }: { url: string[] }) =>
+          tabs.filter((tab) => url.some((pattern) => matches(tab.url, pattern))),
+        sendMessage: async (tabId: number, message: unknown, options: unknown) => void sent.push({ tabId, message, options }),
+      },
+      scripting: {
+        executeScript: async (injection: Injection) => {
+          injections.push(injection)
+          return [{ frameId: 0, result: null }, { frameId: 3, result: [`tab ${injection.target.tabId}`] }]
+        },
+      },
+    }
+    const self = { applyDeskFill: () => null, applyDeskAgent: () => null }
+    new Function('chrome', 'self', 'importScripts', file('background.js', APP_URL))(chrome, self, () => {})
+    if (listener === undefined) throw new Error('요청을 듣는 코드가 없습니다')
+    const heard = listener
+    /** 요청을 보내고 답을 기다린다. 답하지 않는 요청이면 undefined로 끝난다. */
+    const ask = (message: unknown, sender: object) =>
+      new Promise<unknown>((resolve) => {
+        if (heard(message, { id: 'ext', ...sender }, resolve) !== true) resolve(undefined)
+      })
+    return { ask, injections, sent }
+  }
+  const app = { tab: { id: 1 }, frameId: 0, url: `${APP_URL}#/apply?url=x` }
+  const look = { kind: 'agent', command: { kind: 'look', secrets: [] } }
+  const openTabs = [
+    { id: 1, url: `${APP_URL}#/apply?url=x` },
+    { id: 2, url: 'https://www.jobkorea.co.kr/Recruit/Apply' },
+    { id: 3, url: 'https://example.com/' },
+    { id: 4, url: 'https://www.saramin.co.kr/zf_user/apply', discarded: true },
+    { id: 5, url: 'https://linkareer.com/cover-letter' },
+  ]
+
+  it('지원하기 화면 안의 페이지와 다른 탭의 채용 사이트 페이지에서 실행한다. 다른 사이트의 탭과 잠든 탭은 뺀다', async () => {
+    const { ask, injections } = start(openTabs)
+    const answer = await ask(look, app)
+    expect(injections.map((injection) => [injection.target.tabId, injection.args.at(-1)])).toEqual([
+      [1, false],
+      [2, true],
+      [5, true],
+    ])
+    expect(injections.every((injection) => injection.target.allFrames)).toBe(true)
+    expect(answer).toEqual({ ok: true, frames: [['tab 1'], ['tab 2'], ['tab 5']] })
+  })
+
+  it('채용 사이트 페이지나 다른 프레임이 보낸 요청은 받지 않는다', async () => {
+    const { ask, injections } = start(openTabs)
+    expect(await ask(look, { tab: { id: 2 }, frameId: 0, url: 'https://www.jobkorea.co.kr/Recruit/Apply' })).toBeUndefined()
+    expect(await ask(look, { ...app, frameId: 7 })).toBeUndefined()
+    expect(await ask(look, { ...app, url: 'https://dongyunoss.github.io/other-app/' })).toBeUndefined()
+    expect(await ask(look, { ...app, id: 'another-extension' })).toBeUndefined()
+    expect(injections).toEqual([])
+  })
+
+  it('정해 둔 모양이 아닌 명령은 실행하지 않는다', async () => {
+    const { ask, injections } = start(openTabs)
+    expect(await ask({ kind: 'agent', command: { kind: 'look' } }, app)).toEqual({ ok: false, error: 'bad-request' })
+    expect(await ask({ kind: 'agent', command: { kind: 'tell', text: 3 } }, app)).toEqual({ ok: false, error: 'bad-request' })
+    expect(await ask({ kind: 'agent', command: { kind: 'run', code: 'alert(1)' } }, app)).toEqual({ ok: false, error: 'bad-request' })
+    expect(injections).toEqual([])
+    expect(await ask({ kind: 'agent', command: { kind: 'tell', text: '채웠습니다' } }, app)).toMatchObject({ ok: true })
+  })
+
+  it('채용 사이트 페이지의 양식이 바뀌면 열려 있는 apply-desk 화면에 그 사실만 전한다', async () => {
+    const { ask, sent, injections } = start(openTabs)
+    await ask({ kind: 'page-changed' }, { tab: { id: 2 }, frameId: 4, url: 'https://www.jobkorea.co.kr/Recruit/Apply' })
+    await Promise.resolve()
+    expect(sent).toEqual([{ tabId: 1, message: { kind: 'page-changed' }, options: { frameId: 0 } }])
+    expect(injections).toEqual([])
+  })
 })
 
 describe('versionAtLeast', () => {
@@ -155,5 +282,10 @@ describe('versionAtLeast', () => {
     expect(versionAtLeast('2.0', '1.9.3')).toBe(true)
     expect(versionAtLeast('1.1', '1.1.0')).toBe(true)
     expect(versionAtLeast('', '1.1.0')).toBe(false)
+  })
+
+  it('누르지 않아도 채우기는 1.2.0부터 된다', () => {
+    expect(versionAtLeast('1.1.0', AUTO_EXTENSION_VERSION)).toBe(false)
+    expect(versionAtLeast(EXTENSION_VERSION, AUTO_EXTENSION_VERSION)).toBe(true)
   })
 })

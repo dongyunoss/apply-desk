@@ -63,17 +63,17 @@ export function agentNotice(outcome: Outcome): { done: boolean; text: string } {
   if (outcome.filled.length === 0) {
     return {
       done: false,
-      text: `AI가 왼쪽 페이지에서 내 정보를 넣을 빈 칸을 찾지 못했습니다.${cut} 지원서나 이력서를 쓰는 화면을 왼쪽에 연 뒤 다시 누르세요.`,
+      text: `AI가 채용 사이트 페이지에서 내 정보를 넣을 빈 칸을 찾지 못했습니다.${cut} 지원서나 이력서를 쓰는 화면을 연 뒤 다시 누르세요.`,
     }
   }
   return {
     done: true,
-    text: `AI가 왼쪽 페이지에 ${outcome.filled.join(', ')} 항목을 채웠습니다.${cut} 내용을 확인한 뒤 직접 제출하세요.`,
+    text: `AI가 채용 사이트 페이지에 ${outcome.filled.join(', ')} 항목을 채웠습니다.${cut} 내용을 확인한 뒤 직접 제출하세요.`,
   }
 }
 
 /** 끝내지 못했을 때 보여 줄 문장. reason은 멈춘 이유이고 filled는 그때까지 채운 항목이다. */
 export function agentFailure(reason: string, filled: string[]): string {
   if (filled.length === 0) return reason
-  return `${reason} 그때까지 ${filled.join(', ')} 항목은 채웠으니 왼쪽 페이지에서 확인하세요.`
+  return `${reason} 그때까지 ${filled.join(', ')} 항목은 채웠으니 채용 사이트 페이지에서 확인하세요.`
 }

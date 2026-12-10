@@ -554,3 +554,31 @@ describe('agentOnPage act: 눌러서 고르기', () => {
     expect(input('a').value).toBe('골랐음:5')
   })
 })
+
+describe('agentOnPage: 페이지에 알리기', () => {
+  it('방금 채운 칸이 있는 페이지에만 한 번 알림을 띄운다', async () => {
+    const snapshot = await page('<label>이름 <input id="name"></label>')
+    const tell = () => agentOnPage({ kind: 'tell', text: 'apply-desk 자동입력: 성명 항목을 채웠습니다.' })
+
+    expect(await tell()).toEqual({ kind: 'tell', shown: false })
+    expect(document.getElementById('apply-desk-note')).toBeNull()
+
+    await act([fill(fieldId(snapshot, '이름'), '성명')])
+    expect(await tell()).toEqual({ kind: 'tell', shown: true })
+    const note = document.getElementById('apply-desk-note')
+    expect(note?.textContent).toBe('apply-desk 자동입력: 성명 항목을 채웠습니다.')
+    expect(note?.getAttribute('role')).toBe('status')
+
+    // 같은 일로 두 번 알리지 않는다.
+    expect(await tell()).toEqual({ kind: 'tell', shown: false })
+  })
+
+  it('알림은 양식의 칸이나 버튼으로 읽히지 않는다', async () => {
+    const snapshot = await page('<form><label>이름 <input id="name"></label></form>')
+    await act([fill(fieldId(snapshot, '이름'), '성명')])
+    await agentOnPage({ kind: 'tell', text: '채웠습니다' })
+    const again = await look()
+    expect(again.fields).toHaveLength(1)
+    expect(again.openers).toHaveLength(0)
+  })
+})

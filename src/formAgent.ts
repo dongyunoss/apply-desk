@@ -142,7 +142,7 @@ async function converse(request: AgentRequest, Client: typeof Anthropic): Promis
   const pages = await hands.look()
   if (!pages.some((page) => page.fields.length > 0)) {
     throw new AgentError(
-      '왼쪽 페이지에서 채울 칸을 찾지 못했습니다. 지원서나 이력서를 쓰는 화면을 왼쪽에 연 뒤 다시 누르세요.',
+      '채용 사이트 페이지에서 채울 칸을 찾지 못했습니다. 지원서나 이력서를 쓰는 화면을 연 뒤 다시 누르세요.',
     )
   }
 

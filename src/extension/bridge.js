@@ -1,7 +1,7 @@
 // apply-desk 자동입력 확장 프로그램이 apply-desk 화면에 넣는 스크립트.
 //
 // 웹 페이지는 확장 프로그램에 직접 말을 걸 수 없다. 그래서 이 스크립트가 화면과 확장 프로그램 사이에서
-// 자동입력 요청과 그 결과만 전해 준다. 내 정보는 저장하지 않는다.
+// 자동입력 요청과 그 결과, 그리고 채용 사이트 페이지의 양식이 바뀌었다는 알림만 전해 준다. 내 정보는 저장하지 않는다.
 
 // 화면이 확장 프로그램이 설치되어 있는지 알 수 있게 표시를 남긴다.
 document.documentElement.dataset.applyDeskExtension = chrome.runtime.getManifest().version
@@ -33,4 +33,9 @@ window.addEventListener('message', (event) => {
     // 확장 프로그램을 다시 불러오거나 지운 뒤에는 이 스크립트가 확장 프로그램에 닿지 못한다.
     reply({ ok: false, error: String((error && error.message) || error) })
   }
+})
+
+// 채용 사이트 페이지에 적는 칸이 새로 보였다는 알림을 화면에 전한다. 화면은 이것을 듣고 누르지 않아도 채우기 시작한다.
+chrome.runtime.onMessage.addListener((message) => {
+  if (message && message.kind === 'page-changed') window.postMessage({ applyDesk: 'page-changed' }, location.origin)
 })

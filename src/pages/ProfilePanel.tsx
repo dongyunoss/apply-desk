@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
-import CopyButton from '../components/CopyButton.tsx'
 import { buildAutofillBookmarklet } from '../domain/autofillBookmarklet.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 
@@ -14,6 +13,8 @@ interface ProfilePanelProps {
   /** notice가 채웠다는 결과가 아니라 채우지 못했다는 안내이면 true */
   noticeIsWarning?: boolean
   onAutofill: () => void
+  /** 자동입력 버튼 위에 보여 줄 것. 지원하기 화면의 "알아서 채우기" 스위치가 들어간다. */
+  lead?: ReactNode
   /** 자동입력 버튼 아래에 더 보여 줄 것. 지원하기 화면의 확장 프로그램 안내가 들어간다. */
   children?: ReactNode
 }
@@ -21,7 +22,8 @@ interface ProfilePanelProps {
 /**
  * 저장해 둔 인적사항을 불러와 보여 주고 자동입력 버튼을 두는 칸.
  * 자동입력이 무엇을 채우는지는 화면이 정한다. 지원서 채우기에서는 고른 공고의 양식을,
- * 지원하기에서는 왼쪽에 열린 채용 사이트 페이지를 채운다.
+ * 지원하기에서는 채용 사이트 페이지를 채운다.
+ * 인적사항은 보여 주기만 한다. 복사해서 붙여넣는 버튼은 두지 않는다. 채우는 일은 자동입력이 한다.
  */
 export default function ProfilePanel({
   profile,
@@ -29,6 +31,7 @@ export default function ProfilePanel({
   notice,
   noticeIsWarning = false,
   onAutofill,
+  lead,
   children,
 }: ProfilePanelProps) {
   const saved = profile.filter((item) => item.value.trim() !== '')
@@ -54,18 +57,16 @@ export default function ProfilePanel({
           <p className="mt-1 text-xs text-stone-500">이 브라우저에 저장해 둔 내 정보를 불러왔습니다.</p>
           <dl id="saved-profile" className="mt-3 divide-y divide-stone-100">
             {saved.map((item) => (
-              <div key={item.id} className="flex items-start gap-2 py-2">
-                <div className="min-w-0 flex-1">
-                  <dt className="text-xs text-stone-500">{item.label}</dt>
-                  <dd className="line-clamp-2 text-sm break-words whitespace-pre-wrap">{item.value}</dd>
-                </div>
-                <CopyButton text={item.value} />
+              <div key={item.id} className="py-2">
+                <dt className="text-xs text-stone-500">{item.label}</dt>
+                <dd className="line-clamp-2 text-sm break-words whitespace-pre-wrap">{item.value}</dd>
               </div>
             ))}
           </dl>
         </>
       )}
 
+      {lead}
       <button
         type="button"
         onClick={onAutofill}
@@ -98,8 +99,8 @@ function SiteAutofill({ profile }: { profile: ProfileItem[] }) {
     <details className="mt-4 border-t border-stone-200 pt-3 text-sm">
       <summary className="cursor-pointer font-medium">채용 사이트에서 바로 채우기</summary>
       <p className="mt-2 text-stone-600">
-        새 탭이나 새 창으로 연 채용 사이트의 지원서는 즐겨찾기 버튼으로 채웁니다. 이 앱 안에 열어 둔
-        페이지에는 듣지 않습니다.
+        자동입력 확장 프로그램을 설치하지 않았거나, 확장 프로그램이 닿지 않는 사이트의 지원서를 새 탭으로
+        열었을 때는 즐겨찾기 버튼으로 채웁니다. 이 앱 안에 열어 둔 페이지에는 듣지 않습니다.
       </p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-stone-600">
         <li>아래 자동입력 버튼을 브라우저의 즐겨찾기 막대로 끌어다 놓습니다.</li>

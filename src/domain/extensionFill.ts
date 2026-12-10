@@ -32,17 +32,17 @@ export function fillNotice(answer: FillAnswer): { done: boolean; text: string } 
     }
   }
   if (answer.pages.length === 0) {
-    return { done: false, text: '왼쪽 페이지에 닿지 못했습니다. 페이지가 다 열린 뒤에 다시 눌러 보세요.' }
+    return { done: false, text: '채용 사이트 페이지에 닿지 못했습니다. 페이지가 다 열린 뒤에 다시 눌러 보세요.' }
   }
   const labels = [...new Set(answer.pages.flat())]
   if (labels.length === 0) {
     return {
       done: false,
-      text: '왼쪽 페이지에서 이름이 맞는 빈 칸을 찾지 못했습니다. 지원서나 이력서를 쓰는 화면을 왼쪽에 연 뒤 다시 누르세요.',
+      text: '채용 사이트 페이지에서 이름이 맞는 빈 칸을 찾지 못했습니다. 지원서나 이력서를 쓰는 화면을 연 뒤 다시 누르세요.',
     }
   }
   return {
     done: true,
-    text: `왼쪽 페이지에 ${labels.join(', ')} 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.`,
+    text: `채용 사이트 페이지에 ${labels.join(', ')} 항목을 채웠습니다. 내용을 확인한 뒤 직접 제출하세요.`,
   }
 }

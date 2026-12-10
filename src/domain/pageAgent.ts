@@ -89,11 +89,17 @@ export type PageCommand =
   | { kind: 'look'; secrets: string[] }
   /** 차례로 일을 한다. values는 항목 이름별 내용이다. */
   | { kind: 'act'; steps: PageStep[]; values: Record<string, string>; settleMs?: number }
+  /**
+   * 이 페이지에 방금 채운 칸이 있으면 페이지 위에 text를 잠깐 띄운다. 다른 탭에 열린 지원서를 채웠을 때,
+   * 그 탭을 보고 있는 사람이 무엇이 채워졌는지 알 수 있게 한다. text에는 내 정보의 내용을 담지 않는다.
+   */
+  | { kind: 'tell'; text: string }
 
 export type PageAnswer =
   | { kind: 'look'; page: PageSnapshot }
   /** 이 페이지의 칸에 한 일만 담는다. index는 steps에서의 순서다. */
   | { kind: 'act'; results: Array<{ index: number; result: StepResult }> }
+  | { kind: 'tell'; shown: boolean }
 
 /**
  * 지금 열려 있는 페이지의 양식을 읽거나(look), 칸을 채우고 버튼을 누른다(act).
@@ -134,10 +140,12 @@ export async function agentOnPage(command: PageCommand): Promise<PageAnswer> {
     texts: Map<string, string>
     /** 버튼을 눌러 펼쳐진 선택지들 */
     choices: Map<string, string[]>
+    /** 마지막으로 알림을 띄운 뒤에 이 페이지의 칸을 채웠는지 */
+    touched?: boolean
   }
   // 확장 프로그램이 이 페이지에서 쓰는 공간은 페이지가 열려 있는 동안 남아 있다. 페이지의 스크립트는 보지 못한다.
   const holder = globalThis as unknown as { __applyDeskAgent?: State }
-  const state = (holder.__applyDeskAgent ??= {
+  const state: State = (holder.__applyDeskAgent ??= {
     key: Math.random().toString(36).slice(2, 6),
     next: 1,
     ids: new Map(),
@@ -477,7 +485,10 @@ export async function agentOnPage(command: PageCommand): Promise<PageAnswer> {
     document.addEventListener('submit', stop, true)
     try {
       const target = element as HTMLElement
-      if (typeof target.focus === 'function') target.focus()
+      // 다른 사이트 안에 들어 있는 페이지는, 사용자가 그 페이지를 한 번도 누르지 않았으면 브라우저가 초점 옮기기를 막고
+      // 콘솔에 오류를 남긴다. 누르지 않아도 채울 때가 그런 때이므로, 그때는 초점을 옮기지 않고 누르기만 한다.
+      const mayFocus = window === window.top || document.hasFocus() || (navigator.userActivation?.hasBeenActive ?? true)
+      if (mayFocus && typeof target.focus === 'function') target.focus()
       for (const type of ['mousedown', 'mouseup']) {
         element.dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true }))
       }
@@ -602,11 +613,30 @@ export async function agentOnPage(command: PageCommand): Promise<PageAnswer> {
 
   if (command.kind === 'look') return { kind: 'look', page: look() }
 
+  if (command.kind === 'tell') {
+    if (!state.touched) return { kind: 'tell', shown: false }
+    state.touched = false
+    document.getElementById('apply-desk-note')?.remove()
+    const note = document.createElement('div')
+    note.id = 'apply-desk-note'
+    note.setAttribute('role', 'status')
+    note.textContent = command.text.slice(0, 300)
+    note.style.cssText =
+      'position:fixed;top:16px;right:16px;z-index:2147483647;max-width:320px;padding:12px 16px;border-radius:8px;' +
+      'background:#1c1917;color:#fff;font:14px/1.5 sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.3);cursor:pointer'
+    note.addEventListener('click', () => note.remove())
+    ;(document.body ?? document.documentElement).append(note)
+    setTimeout(() => note.remove(), 8000)
+    return { kind: 'tell', shown: true }
+  }
+
   const results: Array<{ index: number; result: StepResult }> = []
   for (const [index, step] of command.steps.entries()) {
     // 이 페이지에서 읽은 칸에 하는 일만 한다. 같은 화면의 다른 페이지 것은 그 페이지가 한다.
     if (!step.id.startsWith(`${state.key}-`)) continue
-    results.push({ index, result: await run(step, command.values, command.settleMs ?? 350) })
+    const result = await run(step, command.values, command.settleMs ?? 350)
+    if (result.ok && step.do !== 'click') state.touched = true
+    results.push({ index, result })
   }
   return { kind: 'act', results }
 }

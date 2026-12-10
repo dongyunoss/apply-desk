@@ -4,12 +4,19 @@ import { SOURCE_DOMAINS, SOURCE_NAMES } from '../domain/sources.ts'
 import type { ZipEntry } from '../domain/zip.ts'
 import background from './background.js?raw'
 import bridge from './bridge.js?raw'
+import watch from './watch.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.1.0'
+export const EXTENSION_VERSION = '1.2.0'
 
 /** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
 export const AGENT_EXTENSION_VERSION = '1.1.0'
+
+/**
+ * 누르지 않아도 채우기(자동으로 채우기)를 할 수 있는 가장 낮은 확장 프로그램 버전.
+ * 이 버전부터 채용 사이트 페이지에 칸이 새로 보였다고 알려 주고, 다른 탭이나 창에 열린 채용 사이트 페이지도 채운다.
+ */
+export const AUTO_EXTENSION_VERSION = '1.2.0'
 
 /** 설치된 확장 프로그램의 버전이 needed 이상인지 본다. */
 export function versionAtLeast(installed: string, needed: string): boolean {
@@ -38,27 +45,33 @@ function appPattern(appUrl: string): string {
  * 자동입력 확장 프로그램의 파일들을 만든다. appUrl은 이 앱이 열려 있는 주소(끝이 /인 폴더 주소)다.
  *
  * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서만 동작한다.
+ * 채용 사이트 페이지에는 적는 칸이 새로 보였는지만 알리는 watch.js가 붙는다.
  * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를, AI 자동입력이 양식을 읽고 만지는 코드는
  * agentOnPage를 글자 그대로 담는다.
  */
 export function extensionFiles(appUrl: string): ZipEntry[] {
   const app = appPattern(appUrl)
+  const sites = SOURCE_DOMAINS.map((domain) => `https://*.${domain}/*`)
   const manifest = {
     manifest_version: 3,
     name: 'apply-desk 자동입력',
     version: EXTENSION_VERSION,
-    description: `apply-desk의 지원하기 화면에서 자동입력을 누르면, 그 화면 안에 열린 ${SOURCE_NAMES} 페이지의 양식에 내 정보를 채웁니다.`,
+    description: `apply-desk의 지원하기 화면을 열어 둔 동안, ${SOURCE_NAMES} 페이지에 지원서 칸이 보이면 내 정보를 채웁니다.`,
     permissions: ['scripting'],
-    host_permissions: [app, ...SOURCE_DOMAINS.map((domain) => `https://*.${domain}/*`)],
+    host_permissions: [app, ...sites],
     background: { service_worker: 'background.js' },
-    content_scripts: [{ matches: [app], js: ['bridge.js'], run_at: 'document_start' }],
+    content_scripts: [
+      // 첫째는 앱 화면에 붙는 bridge.js여야 한다. background.js가 이 순서로 앱의 주소 규칙을 읽는다.
+      { matches: [app], js: ['bridge.js'], run_at: 'document_start' },
+      { matches: sites, js: ['watch.js'], run_at: 'document_idle', all_frames: true },
+    ],
   }
   const fill = [
     '// apply-desk 앱의 칸 채우기 코드(src/domain/autofillPage.ts)에서 만든 파일.',
     '// 채용 사이트 페이지 안에서 실행된다. 이름이 맞는 빈 칸에만 채우고, 제출은 하지 않는다.',
-    'self.applyDeskFill = function (entries) {',
-    '  // apply-desk 화면 자체(탭의 맨 위 페이지)는 채우지 않는다.',
-    '  if (window === window.top) return null',
+    'self.applyDeskFill = function (entries, withTop) {',
+    '  // apply-desk 화면 자체(그 탭의 맨 위 페이지)는 채우지 않는다. 다른 탭에 열린 채용 사이트 페이지는 맨 위 페이지도 채운다.',
+    '  if (!withTop && window === window.top) return null',
     `  return (${fillFormOnPage.toString()})(entries, true)`,
     '}',
     '',
@@ -68,9 +81,9 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     '// apply-desk 앱의 AI 자동입력 코드(src/domain/pageAgent.ts)에서 만든 파일.',
     '// 채용 사이트 페이지 안에서 실행된다. 양식의 칸 이름과 선택지를 읽고, 시킨 칸을 채우거나 선택지를 펼치는 버튼을 누른다.',
     '// 이미 내용이 있는 칸은 건드리지 않고, 제출 버튼이나 제출·저장·동의 같은 말이 적힌 것은 누르지 않는다.',
-    'self.applyDeskAgent = function (command) {',
-    '  // apply-desk 화면 자체(탭의 맨 위 페이지)는 읽지도 만지지도 않는다.',
-    '  if (window === window.top) return null',
+    'self.applyDeskAgent = function (command, withTop) {',
+    '  // apply-desk 화면 자체(그 탭의 맨 위 페이지)는 읽지도 만지지도 않는다. 다른 탭에 열린 채용 사이트 페이지는 맨 위 페이지도 본다.',
+    '  if (!withTop && window === window.top) return null',
     `  return (${agentOnPage.toString()})(command)`,
     '}',
     '',
@@ -80,6 +93,7 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     { name: 'manifest.json', text: `${JSON.stringify(manifest, null, 2)}\n` },
     { name: 'background.js', text: background },
     { name: 'bridge.js', text: bridge },
+    { name: 'watch.js', text: watch },
     { name: 'fill.js', text: fill },
     { name: 'agent.js', text: agent },
   ]
