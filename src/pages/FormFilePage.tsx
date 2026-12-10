@@ -295,17 +295,19 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     try {
       const { items, values } = agentItems(profile)
       const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
-      const picks = await pickBlanks({ apiKey, items, outline: outline.text })
+      const { picks, missing } = await pickBlanks({ apiKey, items, outline: outline.text })
+      const more =
+        missing.length === 0 ? '' : ` 양식에는 있지만 내 정보에 없는 항목: ${missing.join(', ')}. 내 정보에 이 이름으로 적어 두고 다시 누르면 채워집니다.`
       const now = latest.current
       const result = applyPicks(outline, picks, values, now.edits)
       setFilling({ edits: result.edits, filled: [...now.filled, ...result.filled] })
       const labels = [...new Set(result.filled.map((one) => one.label))]
       setNotice(
         labels.length === 0
-          ? { done: false, text: 'AI가 양식을 읽었지만 내 정보를 넣을 빈 칸을 더 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' }
+          ? { done: false, text: 'AI가 양식을 읽었지만 내 정보를 넣을 빈 칸을 더 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' + more }
           : {
               done: true,
-              text: `AI가 양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. 틀린 칸이 있을 수 있으니 내용을 확인하고 고친 뒤 내려받으세요.`,
+              text: `AI가 양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. 틀린 칸이 있을 수 있으니 내용을 확인하고 고친 뒤 내려받으세요.${more}`,
             },
       )
     } catch (error) {

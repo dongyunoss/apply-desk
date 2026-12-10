@@ -31,14 +31,18 @@ const SYSTEM_PROMPT = `당신은 대학생의 인턴 지원을 돕는 양식 입
 사용자가 내려받은 입사지원서 양식 파일(Word, 한글)의 표를 보고, 사용자가 저장해 둔 "내 정보" 항목이 들어갈 빈 칸을 고릅니다.
 
 당신이 보는 것
-- 양식의 모양: 문단은 {"p": 글}, 표는 {"table": 칸들}입니다. 칸마다 줄(r)과 열(c)이 0부터 적혀 있고, 합친 칸은 크기(rs, cs)가 있습니다. 글이 있는 칸은 text, 채울 수 있는 빈 칸은 blank에 id가 있습니다. 표 안의 표는 inside에 있습니다. "(적혀 있음)"은 사용자가 이미 적은 칸입니다.
+- 양식의 모양: 문단은 {"p": 글}, 표는 {"table": 칸들}입니다. 칸마다 줄(r)과 열(c)이 0부터 적혀 있고, 합친 칸은 크기(rs, cs)가 있습니다. 글이 있는 칸은 text, 채울 수 있는 빈 칸은 blank에 id가 있습니다. 빈 칸에 marks가 있으면 적을 자리를 표시해 둔 것입니다(". . ."는 날짜, "~"는 기간). 표 안의 표는 inside에 있습니다. "(적혀 있음)"은 사용자가 이미 적은 칸입니다.
 - 내 정보의 항목 이름과 내용의 종류
 항목의 내용은 당신에게 보이지 않습니다. 내용은 사용자의 브라우저에만 있고, 도구가 그 자리에서 칸에 넣습니다.
 
 하는 일
-- 빈 칸마다 그 칸의 이름이 되는 칸을 찾습니다. 보통 같은 줄의 바로 왼쪽 칸이나 같은 열의 바로 위 칸입니다.
+- 빈 칸마다 그 칸의 이름이 되는 칸을 찾습니다. 보통 같은 줄의 바로 왼쪽 칸이나 같은 열의 바로 위 칸입니다. 회사마다 양식이 다르니 표 전체의 짜임을 보고 판단합니다. 이름이 두 겹인 표(성명 아래에 한글·한자·영문, 연락처 아래에 H.P·e-mail), 머리줄 아래에 여러 줄을 적는 표(학력, 경력, 자격), "1. 지원동기" 같은 제목 아래의 넓은 빈 칸(자기소개서)도 있습니다.
+- 머리줄 아래에 여러 줄을 적는 표는 줄의 이름((고 교), (대학교) 같은 것)에 맞는 줄에, 없으면 첫 빈 줄에 넣습니다.
 - 이름이 달라도 뜻이 같으면 같은 항목입니다(성명 = 이름 = 지원자명, 연락처 = 휴대폰 = H.P, 이메일 = E-mail = 전자우편, 학교 = 최종 학교명).
-- fill_blanks를 한 번 불러 넣을 칸을 모두 알려 줍니다.
+- fill_blanks를 한 번 불러 넣을 칸을 모두 알려 줍니다. 칸에 적을 글은 text에 틀로 적습니다. 내 정보 항목은 {항목 이름}으로 적고, 도구가 그 자리를 내용으로 바꿉니다. 예: "{성명}", "{입학년월} ~ {졸업년월}", "(한글) {성명}  (영문) {영문 성명}".
+- 양식이 바라는 모양이 있으면 {항목 이름:모양}으로 적습니다. 모양: date_dots(1999.03.05), date_iso(1999-03-05), date_compact(19990305), date_short(990305), year, month, day, year_month_dots(1999.03), phone_dashed(-로 나눔), phone_digits(숫자만). 종류가 date, year_month, phone인 항목에만 씁니다.
+- 틀에는 항목이 하나 이상 있어야 하고, 항목 밖에는 구분 기호나 양식에 있던 짧은 말만 적습니다. 내용을 지어 적지 않습니다.
+- 양식에 적을 칸이 있는데 내 정보에 맞는 항목이 없는 것은 missing에 그 칸의 이름을 적습니다(예: "생년월일", "주소", "영문 성명"). 사용자가 내 정보에 무엇을 더 적어 두면 좋을지 알려 주는 데 씁니다. 많아야 15개.
 
 지키는 것
 - 어느 항목이 들어갈지 분명한 칸에만 넣습니다. 애매하면 비워 둡니다. 틀린 칸에 넣는 것보다 비워 두는 편이 낫습니다.
@@ -60,19 +64,27 @@ const TOOL: Anthropic.Tool = {
           type: 'object',
           properties: {
             blank: { type: 'string', description: '빈 칸의 id (b1, b2, …)' },
-            item: { type: 'string', description: '내 정보의 항목 이름' },
+            text: { type: 'string', description: '칸에 적을 글의 틀. 예: "{성명}", "{생년월일:date_dots}"' },
           },
-          required: ['blank', 'item'],
+          required: ['blank', 'text'],
         },
       },
+      missing: { type: 'array', items: { type: 'string' }, description: '양식에 적을 칸이 있지만 내 정보에 없는 것의 이름' },
     },
     required: ['fills'],
   },
 }
 
 const input = z.object({
-  fills: z.array(z.object({ blank: z.string().min(1).max(20), item: z.string().min(1).max(200) })).max(400),
+  fills: z.array(z.object({ blank: z.string().min(1).max(20), text: z.string().min(1).max(600) })).max(400),
+  missing: z.array(z.string().max(60)).max(40).optional(),
 })
+
+export interface FormFilePicks {
+  picks: DocPick[]
+  /** 양식에 적을 칸이 있지만 내 정보에 없는 것의 이름 */
+  missing: string[]
+}
 
 /**
  * 올린 양식 파일의 모양을 Claude에게 보여 주고, 어느 빈 칸에 내 정보의 어느 항목을 넣을지 받아 온다.
@@ -80,7 +92,7 @@ const input = z.object({
  * Claude에게 가는 것은 양식에 원래 적혀 있던 글과 빈 칸의 자리, 내 정보의 항목 이름과 내용의 종류뿐이다.
  * 내 정보의 내용은 이 함수에 들어오지 않는다. 칸에 넣는 일은 부른 쪽이 이 브라우저 안에서 한다.
  */
-export async function pickBlanks(request: FormFileRequest): Promise<DocPick[]> {
+export async function pickBlanks(request: FormFileRequest): Promise<FormFilePicks> {
   // SDK는 AI로 채우기를 할 때만 내려받는다.
   const sdk = await import('@anthropic-ai/sdk')
   try {
@@ -112,13 +124,15 @@ export async function pickBlanks(request: FormFileRequest): Promise<DocPick[]> {
       throw new FormFileAgentError('양식이 너무 커서 Claude가 끝까지 보지 못했습니다. 자동입력으로 이름이 같은 칸만 채워 보세요.')
     }
     const picks: DocPick[] = []
+    const missing: string[] = []
     for (const block of message.content) {
       if (block.type !== 'tool_use' || block.name !== TOOL.name) continue
       const parsed = input.safeParse(block.input)
       if (!parsed.success) throw new FormFileAgentError('Claude의 답을 읽지 못했습니다. 다시 시도해 주세요.')
       picks.push(...parsed.data.fills)
+      missing.push(...(parsed.data.missing ?? []))
     }
-    return picks
+    return { picks, missing: [...new Set(missing.map((one) => one.trim()).filter((one) => one !== ''))].slice(0, 15) }
   } catch (error) {
     throw error instanceof FormFileAgentError ? error : new FormFileAgentError(explainClaudeError(error, sdk, ERROR_WORDS))
   }

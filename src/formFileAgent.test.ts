@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { agentItems } from './domain/agentPrompt.ts'
 import type { DocBlock, DocCell, DocPara } from './domain/formDoc.ts'
-import { applyPicks, outlineDoc, OutlineError } from './domain/formDocAi.ts'
+import { applyPicks, outlineDoc, OutlineError, shapeValue } from './domain/formDocAi.ts'
 import type { ProfileItem } from './domain/profile.ts'
 import { FORM_FILE_MODEL, FormFileAgentError, pickBlanks } from './formFileAgent.ts'
 
@@ -55,11 +55,11 @@ describe('applyPicks', () => {
     const result = applyPicks(
       outline,
       [
-        { blank: 'b1', item: '성명' },
-        { blank: 'b1', item: '이메일' },
-        { blank: 'b2', item: '연락처' },
-        { blank: 'b9', item: '성명' },
-        { blank: 'b3', item: '없는 항목' },
+        { blank: 'b1', text: '{성명}' },
+        { blank: 'b1', text: '{이메일}' },
+        { blank: 'b2', text: '{연락처}' },
+        { blank: 'b9', text: '{성명}' },
+        { blank: 'b3', text: '{없는 항목}' },
       ],
       values,
       { other: '그대로' },
@@ -86,17 +86,80 @@ function fakeClaude(content: unknown[], stopReason = 'tool_use', status = 200) {
   return { fetch, bodies }
 }
 
+describe('틀과 표시만 있는 칸', () => {
+  const dated: DocBlock[] = [
+    {
+      kind: 'table',
+      cols: 2,
+      widths: [],
+      rows: [
+        [cell(0, 0, para('a', '시험일')), cell(0, 1, para('d1', '.  .  .'))],
+        [cell(1, 0, para('b', '성명')), cell(1, 1, para('d2', ''))],
+        [cell(2, 0, para('c', '기간')), cell(2, 1, para('d3', '.    ~      .'))],
+      ],
+    },
+  ]
+  const more = { 성명: '김가상', '영문 성명': 'KIM GASANG', 생년월일: '2001-07-09', 입학: '2020.03', 졸업: '2024.02', 연락처: '01012345678' }
+
+  it('적을 자리만 표시해 둔 칸도 빈 칸으로 보고, 표시를 Claude에게 알려 준다', () => {
+    const outline = outlineDoc(dated, {}, [])
+    expect([...outline.targets.values()].map((one) => one.key)).toEqual(['d1', 'd2', 'd3'])
+    expect(outline.text).toContain('"marks":".  .  ."')
+  })
+
+  it('틀의 항목을 내용으로 바꾸고, 양식이 바라는 모양으로 바꿔 넣는다', () => {
+    const outline = outlineDoc(dated, {}, [])
+    const result = applyPicks(
+      outline,
+      [
+        { blank: 'b1', text: '{생년월일:date_dots}' },
+        { blank: 'b2', text: '(한글) {성명}  (영문) {영문 성명}' },
+        { blank: 'b3', text: '{입학} ~ {졸업}' },
+      ],
+      more,
+      {},
+    )
+    expect(result.edits).toEqual({ d1: '2001.07.09', d2: '(한글) 김가상  (영문) KIM GASANG', d3: '2020.03 ~ 2024.02' })
+    expect(result.filled.map((one) => one.label)).toEqual(['생년월일', '성명', '영문 성명', '입학', '졸업'])
+  })
+
+  it('항목이 없는 글, 지어낸 긴 글, 바꿀 수 없는 모양은 넣지 않는다', () => {
+    const outline = outlineDoc(dated, {}, [])
+    const result = applyPicks(
+      outline,
+      [
+        { blank: 'b1', text: '2001.07.09' },
+        { blank: 'b2', text: '{성명}은 성실하고 책임감이 강하며 어떤 일이든 끝까지 해내는 사람이라고 생각합니다' },
+        { blank: 'b3', text: '{성명:date_dots}' },
+      ],
+      more,
+      {},
+    )
+    expect(result.edits).toEqual({})
+  })
+
+  it('내용을 모양에 맞게 바꾼다', () => {
+    expect(shapeValue('2001-07-09', 'date_compact')).toBe('20010709')
+    expect(shapeValue('2001년 7월 9일', 'date_short')).toBe('010709')
+    expect(shapeValue('2020.03', 'year_month_dots')).toBe('2020.03')
+    expect(shapeValue('2020.03', 'date_dots')).toBeNull()
+    expect(shapeValue('01012345678', 'phone_dashed')).toBe('010-1234-5678')
+    expect(shapeValue('김가상', 'year')).toBeNull()
+  })
+})
+
 describe('pickBlanks', () => {
   it('양식의 모양과 항목 이름만 보내고, Claude가 고른 칸을 돌려준다', async () => {
     const outline = outlineDoc(blocks, {}, Object.values(values))
     const claude = fakeClaude([
-      { type: 'tool_use', id: 'toolu_1', name: 'fill_blanks', input: { fills: [{ blank: 'b1', item: '성명' }, { blank: 'b2', item: '연락처' }] } },
+      { type: 'tool_use', id: 'toolu_1', name: 'fill_blanks', input: { fills: [{ blank: 'b1', text: '{성명}' }, { blank: 'b2', text: '{연락처}' }], missing: ['생년월일', ' 생년월일 '] } },
     ])
-    const picks = await pickBlanks({ apiKey: 'test-key-0000', items, outline: outline.text, fetch: claude.fetch })
+    const { picks, missing } = await pickBlanks({ apiKey: 'test-key-0000', items, outline: outline.text, fetch: claude.fetch })
     expect(picks).toEqual([
-      { blank: 'b1', item: '성명' },
-      { blank: 'b2', item: '연락처' },
+      { blank: 'b1', text: '{성명}' },
+      { blank: 'b2', text: '{연락처}' },
     ])
+    expect(missing).toEqual(['생년월일'])
     expect(claude.bodies).toHaveLength(1)
     expect(claude.bodies[0]).toContain('지원자명')
     expect(claude.bodies[0]).toContain('성명')
@@ -106,7 +169,7 @@ describe('pickBlanks', () => {
 
   it('Claude가 도구를 부르지 않으면 고른 칸이 없다', async () => {
     const claude = fakeClaude([{ type: 'text', text: '넣을 칸이 없습니다.' }], 'end_turn')
-    expect(await pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).toEqual([])
+    expect(await pickBlanks({ apiKey: 'test-key-0000', items, outline: '[]', fetch: claude.fetch })).toEqual({ picks: [], missing: [] })
   })
 
   it('모양이 틀린 답은 받아들이지 않는다', async () => {
