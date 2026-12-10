@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
 import CopyButton from '../components/CopyButton.tsx'
@@ -10,11 +11,26 @@ interface ProfilePanelProps {
   blocked: string | null
   /** 자동입력을 누른 뒤 보여 줄 결과 */
   notice: string | null
+  /** notice가 채웠다는 결과가 아니라 채우지 못했다는 안내이면 true */
+  noticeIsWarning?: boolean
   onAutofill: () => void
+  /** 자동입력 버튼 아래에 더 보여 줄 것. 지원하기 화면의 확장 프로그램 안내가 들어간다. */
+  children?: ReactNode
 }
 
-/** 저장해 둔 인적사항을 불러와 보여 주고, 고른 공고의 양식에 채우는 자동입력 버튼을 두는 칸. */
-export default function ProfilePanel({ profile, blocked, notice, onAutofill }: ProfilePanelProps) {
+/**
+ * 저장해 둔 인적사항을 불러와 보여 주고 자동입력 버튼을 두는 칸.
+ * 자동입력이 무엇을 채우는지는 화면이 정한다. 지원서 채우기에서는 고른 공고의 양식을,
+ * 지원하기에서는 왼쪽에 열린 채용 사이트 페이지를 채운다.
+ */
+export default function ProfilePanel({
+  profile,
+  blocked,
+  notice,
+  noticeIsWarning = false,
+  onAutofill,
+  children,
+}: ProfilePanelProps) {
   const saved = profile.filter((item) => item.value.trim() !== '')
 
   return (
@@ -60,10 +76,14 @@ export default function ProfilePanel({ profile, blocked, notice, onAutofill }: P
       </button>
       {blocked && <p className="mt-2 text-xs text-stone-500">{blocked}</p>}
       {notice && (
-        <p role="status" className="mt-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
+        <p
+          role="status"
+          className={`mt-2 rounded-md px-3 py-2 text-sm ${noticeIsWarning ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}
+        >
           {notice}
         </p>
       )}
+      {children}
 
       {saved.length > 0 && <SiteAutofill profile={profile} />}
     </aside>
@@ -78,8 +98,8 @@ function SiteAutofill({ profile }: { profile: ProfileItem[] }) {
     <details className="mt-4 border-t border-stone-200 pt-3 text-sm">
       <summary className="cursor-pointer font-medium">채용 사이트에서 바로 채우기</summary>
       <p className="mt-2 text-stone-600">
-        이 앱은 다른 사이트의 지원서를 직접 채울 수 없어서, 즐겨찾기 버튼을 씁니다. 이 앱 안에 열어 둔
-        채용 사이트에는 듣지 않고, 그 사이트를 새 탭으로 열었을 때 씁니다.
+        새 탭이나 새 창으로 연 채용 사이트의 지원서는 즐겨찾기 버튼으로 채웁니다. 이 앱 안에 열어 둔
+        페이지에는 듣지 않습니다.
       </p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-stone-600">
         <li>아래 자동입력 버튼을 브라우저의 즐겨찾기 막대로 끌어다 놓습니다.</li>

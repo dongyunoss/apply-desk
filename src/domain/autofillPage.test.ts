@@ -237,3 +237,24 @@ describe('buildAutofillBookmarklet', () => {
     expect((document.getElementById('f2') as HTMLTextAreaElement).value).toBe('배우고 싶습니다.\n둘째 줄')
   })
 })
+
+describe('fillFormOnPage: 돌려주는 값', () => {
+  it('채운 항목의 이름을 돌려준다', () => {
+    document.body.innerHTML = '<label for="n">이름</label><input id="n"><label for="e">이메일</label><input id="e">'
+    expect(fillFormOnPage(entries)).toEqual(['성명', '이메일'])
+  })
+
+  it('채운 칸이 없으면 빈 목록을 돌려주고, 조용히 하라고 하면 알림도 띄우지 않는다', () => {
+    document.body.innerHTML = '<label for="x">추천인</label><input id="x">'
+    expect(fillFormOnPage(entries, true)).toEqual([])
+    expect(notice()).toBeUndefined()
+    expect(fillFormOnPage(entries)).toEqual([])
+    expect(notice()).toContain('이름이 맞는 빈 칸을 찾지 못했습니다')
+  })
+
+  it('조용히 하라고 해도 채운 칸이 있으면 알림을 띄운다', () => {
+    document.body.innerHTML = '<label for="n">이름</label><input id="n">'
+    fillFormOnPage(entries, true)
+    expect(notice()).toContain('성명 항목을 채웠습니다')
+  })
+})

@@ -1,0 +1,65 @@
+import { buttonClass } from '../components/buttonClass.ts'
+import CopyButton from '../components/CopyButton.tsx'
+import { SOURCE_NAMES } from '../domain/sources.ts'
+import { zipFiles } from '../domain/zip.ts'
+import { EXTENSION_ZIP_NAME, extensionFiles } from '../extension/extensionFiles.ts'
+
+/** 확장 프로그램 관리 화면의 주소. 웹 페이지에서는 이 주소로 가는 링크를 걸 수 없어 복사하게 한다. */
+const EXTENSIONS_PAGE = 'chrome://extensions'
+
+/** 지금 열려 있는 이 앱에 맞춘 확장 프로그램을 zip으로 만들어 내려받게 한다. */
+function downloadExtension() {
+  // 앱이 놓인 폴더의 주소. 뒤의 #/apply?... 는 빼고, index.html로 열렸어도 폴더까지만 쓴다.
+  const appUrl = new URL('./', location.href).href
+  const zip = zipFiles(extensionFiles(appUrl), new Date())
+  const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = EXTENSION_ZIP_NAME
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/**
+ * 자동입력 확장 프로그램을 받아 설치하는 방법을 알려 주는 칸.
+ *
+ * 브라우저는 한 사이트의 페이지가 다른 사이트의 페이지를 고치지 못하게 막는다. 그래서 이 앱 안에 열어 둔
+ * 채용 사이트의 칸은 브라우저에 설치한 확장 프로그램만 채울 수 있다.
+ */
+export default function ExtensionInstall() {
+  return (
+    <div id="extension-install" className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700">
+      <h3 className="font-medium text-stone-900">자동입력 확장 프로그램 설치</h3>
+      <p className="mt-1 text-xs text-stone-600">
+        컴퓨터의 Chrome, Edge, Whale 같은 크롬 계열 브라우저에서 됩니다. 한 번만 하면 됩니다.
+      </p>
+      <ol className="mt-3 list-decimal space-y-3 pl-5">
+        <li>
+          <button type="button" onClick={downloadExtension} className={buttonClass.secondary}>
+            확장 프로그램 받기
+          </button>
+          <span className="mt-1 block">받은 {EXTENSION_ZIP_NAME} 파일의 압축을 풉니다.</span>
+        </li>
+        <li>
+          새 탭의 주소창에 <code className="rounded bg-stone-200 px-1">{EXTENSIONS_PAGE}</code>를 넣어 열고, 오른쪽
+          위의 <strong>개발자 모드</strong>를 켭니다.
+          <span className="mt-1 block">
+            <CopyButton text={EXTENSIONS_PAGE} label="주소 복사" />
+          </span>
+        </li>
+        <li>
+          <strong>압축해제된 확장 프로그램을 로드합니다</strong>를 누르고, 압축을 푼 폴더(manifest.json이 들어 있는
+          폴더)를 고릅니다.
+        </li>
+        <li>이 화면으로 돌아와 새로고침합니다. 자동입력 버튼이 눌리게 됩니다.</li>
+      </ol>
+      <p className="mt-3 text-xs text-stone-500">
+        확장 프로그램은 이 앱 화면과 {SOURCE_NAMES} 페이지에서만 동작합니다. 내 정보를 저장하거나 어디로 보내지
+        않고, 자동입력을 누를 때 이 화면 안에 열린 페이지의 빈 칸에 넣기만 합니다. 브라우저의 공식 스토어에 올린
+        것이 아니라서 개발자 모드로 설치합니다.
+      </p>
+    </div>
+  )
+}

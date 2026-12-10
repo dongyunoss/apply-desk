@@ -1,0 +1,27 @@
+// apply-desk 자동입력 확장 프로그램이 apply-desk 화면에 넣는 스크립트.
+//
+// 웹 페이지는 확장 프로그램에 직접 말을 걸 수 없다. 그래서 이 스크립트가 화면과 확장 프로그램 사이에서
+// 자동입력 요청과 그 결과만 전해 준다. 내 정보는 저장하지 않는다.
+
+// 화면이 확장 프로그램이 설치되어 있는지 알 수 있게 표시를 남긴다.
+document.documentElement.dataset.applyDeskExtension = chrome.runtime.getManifest().version
+
+window.addEventListener('message', (event) => {
+  // 이 화면 자신이 보낸 요청만 받는다. 화면 안에 열린 다른 사이트의 페이지가 보낸 것은 받지 않는다.
+  if (event.source !== window || event.origin !== location.origin) return
+  const message = event.data
+  if (!message || message.applyDesk !== 'fill-request' || typeof message.id !== 'string') return
+
+  const reply = (answer) => {
+    window.postMessage({ applyDesk: 'fill-result', id: message.id, answer }, location.origin)
+  }
+  try {
+    chrome.runtime.sendMessage({ kind: 'fill', entries: message.entries }, (answer) => {
+      if (chrome.runtime.lastError) reply({ ok: false, error: chrome.runtime.lastError.message || 'no-answer' })
+      else reply(answer || { ok: false, error: 'no-answer' })
+    })
+  } catch (error) {
+    // 확장 프로그램을 다시 불러오거나 지운 뒤에는 이 스크립트가 확장 프로그램에 닿지 못한다.
+    reply({ ok: false, error: String((error && error.message) || error) })
+  }
+})

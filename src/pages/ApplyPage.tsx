@@ -5,9 +5,13 @@ import { buttonClass } from '../components/buttonClass.ts'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { db, loadProfile } from '../db.ts'
+import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { daysUntil } from '../domain/deadline.ts'
+import { fillNotice } from '../domain/extensionFill.ts'
 import { canEmbed, SOURCE_NAMES, sourceName } from '../domain/sources.ts'
+import { extensionVersion, fillEmbeddedPages } from '../extensionBridge.ts'
 import { answersPath } from '../paths.ts'
+import ExtensionInstall from './ExtensionInstall.tsx'
 import ProfilePanel from './ProfilePanel.tsx'
 
 /**
@@ -19,14 +23,16 @@ const FRAME_ALLOWS =
   'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads'
 
 /**
- * 앱 안에 넣은 채용 사이트의 칸을 자동입력이 채우지 못하는 이유.
+ * 확장 프로그램 없이는 자동입력을 누를 수 없는 이유.
  * 브라우저는 한 사이트의 페이지가 다른 사이트의 페이지를 읽거나 고치지 못하게 막는다(동일 출처 정책).
+ * 그 일은 브라우저에 설치한 확장 프로그램만 할 수 있다.
  */
-const NO_AUTOFILL =
-  '왼쪽에 열린 채용 사이트의 칸은 이 앱이 채울 수 없습니다. 브라우저가 한 사이트의 페이지가 다른 사이트의 페이지를 읽거나 고치는 것을 막기 때문입니다. 항목 옆의 복사를 눌러 붙여넣거나, 아래의 "채용 사이트에서 바로 채우기"를 쓰세요.'
+const NEEDS_EXTENSION =
+  '왼쪽에 열린 채용 사이트의 칸은 브라우저가 막고 있어 이 앱만으로는 채울 수 없습니다. 아래의 자동입력 확장 프로그램을 설치하면 이 버튼이 눌립니다.'
 
 /**
  * 지원하기 화면. 왼쪽에 공고가 올라온 채용 사이트의 페이지를 앱 안에서 열고, 오른쪽에 저장된 인적사항을 둔다.
+ * 자동입력 확장 프로그램이 설치되어 있으면, 자동입력을 눌러 왼쪽 페이지의 빈 칸에 인적사항을 채운다.
  *
  * 저장해 둔 공고 가운데 사람인, 잡코리아, 링커리어의 공고만 안에 넣는다. 주소만 바꿔서 아무 사이트나
  * 이 앱 안에 띄우게 할 수는 없다.
@@ -37,6 +43,11 @@ export default function ApplyPage() {
   const [today] = useState(() => new Date())
   // 다시 불러오기를 누른 횟수. 바뀌면 안에 넣은 페이지를 새로 연다.
   const [reloads, setReloads] = useState(0)
+  // 확장 프로그램은 화면이 열릴 때 표시를 남긴다. 설치한 뒤에는 새로고침해야 보인다.
+  const [extension] = useState(extensionVersion)
+  const [filling, setFilling] = useState(false)
+  // 자동입력 결과. 다른 공고로 넘어가면 보이지 않게 어느 공고의 결과인지 같이 둔다.
+  const [result, setResult] = useState<{ url: string; done: boolean; text: string } | null>(null)
 
   // 주소를 같이 돌려받아, 공고가 바뀐 직후 앞 공고의 페이지가 잠깐 보이지 않게 한다.
   const data = useLiveQuery(
@@ -66,11 +77,30 @@ export default function ApplyPage() {
 
   const site = sourceName(posting.url)
   const embedded = canEmbed(posting.url)
+  const entries = buildAutofillEntries(profile)
+  const shown = result?.url === posting.url ? result : null
+
+  const blocked = !embedded
+    ? '이 공고는 이 화면 안에 열리지 않아 채울 페이지가 없습니다.'
+    : extension === null
+      ? NEEDS_EXTENSION
+      : entries.length === 0
+        ? '저장된 인적사항이 없어 채울 내용이 없습니다.'
+        : filling
+          ? '왼쪽 페이지를 채우는 중입니다.'
+          : null
+
+  const autofill = async () => {
+    setFilling(true)
+    const answer = await fillEmbeddedPages(entries)
+    setResult({ url: posting.url, ...fillNotice(answer) })
+    setFilling(false)
+  }
 
   return (
     <Page
       title="지원하기"
-      description="왼쪽에서 채용 사이트의 공고 페이지를 보고, 오른쪽의 저장된 인적사항을 복사해 지원서에 씁니다."
+      description="왼쪽에서 채용 사이트의 공고 페이지를 보고, 오른쪽의 저장된 인적사항을 자동입력이나 복사로 지원서에 넣습니다."
       action={
         <Link to={answersPath(posting.url)} className={buttonClass.secondary}>
           지원서 채우기로
@@ -135,7 +165,21 @@ export default function ApplyPage() {
           )}
         </section>
 
-        <ProfilePanel profile={profile} blocked={NO_AUTOFILL} notice={null} onAutofill={() => {}} />
+        <ProfilePanel
+          profile={profile}
+          blocked={blocked}
+          notice={shown?.text ?? null}
+          noticeIsWarning={shown?.done === false}
+          onAutofill={autofill}
+        >
+          {embedded && extension === null && <ExtensionInstall />}
+          {embedded && extension !== null && (
+            <p id="extension-ready" className="mt-2 text-xs text-stone-500">
+              자동입력 확장 프로그램({extension})이 연결되어 있습니다. 누르면 왼쪽 페이지에서 이름이 내 정보 항목과
+              같은 빈 칸을 채웁니다. 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
+            </p>
+          )}
+        </ProfilePanel>
       </div>
     </Page>
   )

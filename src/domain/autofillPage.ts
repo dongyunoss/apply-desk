@@ -11,10 +11,14 @@ export interface AutofillEntry {
  * 지금 열려 있는 페이지의 빈 입력 칸 가운데 이름이 맞는 칸에 내용을 채운다.
  *
  * 이 함수는 글자 그대로 즐겨찾기 버튼(북마클릿)에 담겨 다른 사이트에서 실행된다.
+ * 확장 프로그램도 같은 함수를 글자 그대로 받아 채용 사이트 페이지 안에서 실행한다.
  * 그래서 바깥의 변수나 다른 함수를 쓰지 않고, 필요한 것은 모두 이 안에 둔다.
  * 틀린 칸에 채우느니 비워 두는 쪽을 고른다. 이미 내용이 있는 칸은 건드리지 않고, 제출도 하지 않는다.
+ *
+ * 채운 항목의 이름을 돌려준다. quietWhenNone이 참이면 채운 칸이 없을 때 페이지에 알림을 띄우지 않는다.
+ * 확장 프로그램은 한 화면 안의 여러 프레임에서 이 함수를 돌리므로, 칸이 없는 프레임마다 알림이 뜨지 않게 한다.
  */
-export function fillFormOnPage(entries: AutofillEntry[]): void {
+export function fillFormOnPage(entries: AutofillEntry[], quietWhenNone = false): string[] {
   const TEXT_TYPES = ['', 'text', 'email', 'tel', 'url', 'search']
   const FIELDS = 'input:not([type=hidden]), textarea, select'
   /** 이보다 긴 글은 칸 이름이 아니라 설명으로 본다. */
@@ -148,6 +152,8 @@ export function fillFormOnPage(entries: AutofillEntry[]): void {
     }
   }
 
+  if (filled.length === 0 && quietWhenNone) return filled
+
   const notice = document.createElement('div')
   notice.setAttribute('role', 'status')
   notice.textContent =
@@ -160,4 +166,5 @@ export function fillFormOnPage(entries: AutofillEntry[]): void {
   notice.addEventListener('click', () => notice.remove())
   document.body.append(notice)
   setTimeout(() => notice.remove(), 8000)
+  return filled
 }
