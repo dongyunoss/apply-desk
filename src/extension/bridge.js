@@ -6,17 +6,26 @@
 // 화면이 확장 프로그램이 설치되어 있는지 알 수 있게 표시를 남긴다.
 document.documentElement.dataset.applyDeskExtension = chrome.runtime.getManifest().version
 
+/** 화면이 보내는 요청의 이름별로, 확장 프로그램에 전할 말과 화면에 돌려줄 답의 이름 */
+const REQUESTS = {
+  // 이름이 같은 빈 칸 채우기
+  'fill-request': { result: 'fill-result', toExtension: (message) => ({ kind: 'fill', entries: message.entries }) },
+  // AI 자동입력: 양식을 읽거나, 칸을 채우고 버튼을 누른다
+  'agent-request': { result: 'agent-result', toExtension: (message) => ({ kind: 'agent', command: message.command }) },
+}
+
 window.addEventListener('message', (event) => {
   // 이 화면 자신이 보낸 요청만 받는다. 화면 안에 열린 다른 사이트의 페이지가 보낸 것은 받지 않는다.
   if (event.source !== window || event.origin !== location.origin) return
   const message = event.data
-  if (!message || message.applyDesk !== 'fill-request' || typeof message.id !== 'string') return
+  if (!message || typeof message.id !== 'string' || !Object.hasOwn(REQUESTS, message.applyDesk)) return
+  const request = REQUESTS[message.applyDesk]
 
   const reply = (answer) => {
-    window.postMessage({ applyDesk: 'fill-result', id: message.id, answer }, location.origin)
+    window.postMessage({ applyDesk: request.result, id: message.id, answer }, location.origin)
   }
   try {
-    chrome.runtime.sendMessage({ kind: 'fill', entries: message.entries }, (answer) => {
+    chrome.runtime.sendMessage(request.toExtension(message), (answer) => {
       if (chrome.runtime.lastError) reply({ ok: false, error: chrome.runtime.lastError.message || 'no-answer' })
       else reply(answer || { ok: false, error: 'no-answer' })
     })

@@ -1,16 +1,21 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { buttonClass } from '../components/buttonClass.ts'
 import DeadlineBadge from '../components/DeadlineBadge.tsx'
 import Page, { EmptyState } from '../components/Page.tsx'
-import { db, loadProfile } from '../db.ts'
+import { db, loadApiKey, loadProfile } from '../db.ts'
+import { agentFailure, agentLogLine, agentNotice } from '../domain/agentNotice.ts'
+import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { daysUntil } from '../domain/deadline.ts'
 import { fillNotice } from '../domain/extensionFill.ts'
 import { canEmbed, SOURCE_NAMES, sourceName } from '../domain/sources.ts'
-import { extensionVersion, fillEmbeddedPages } from '../extensionBridge.ts'
+import { AGENT_EXTENSION_VERSION, versionAtLeast } from '../extension/extensionFiles.ts'
+import { embeddedPages, extensionVersion, fillEmbeddedPages } from '../extensionBridge.ts'
+import { runFormAgent } from '../formAgent.ts'
 import { answersPath } from '../paths.ts'
+import AgentBox from './AgentBox.tsx'
 import ExtensionInstall from './ExtensionInstall.tsx'
 import ProfilePanel from './ProfilePanel.tsx'
 
@@ -33,6 +38,8 @@ const NEEDS_EXTENSION =
 /**
  * 지원하기 화면. 왼쪽에 공고가 올라온 채용 사이트의 페이지를 앱 안에서 열고, 오른쪽에 저장된 인적사항을 둔다.
  * 자동입력 확장 프로그램이 설치되어 있으면, 자동입력을 눌러 왼쪽 페이지의 빈 칸에 인적사항을 채운다.
+ * Claude API 키까지 넣어 두면 자동입력을 AI가 한다. Claude가 왼쪽 양식을 보고 어느 칸에 무엇을 넣을지 정하고,
+ * 확장 프로그램이 그대로 넣는다. 키가 없으면 이름이 같은 빈 칸만 채운다.
  *
  * 저장해 둔 공고 가운데 사람인, 잡코리아, 링커리어의 공고만 안에 넣는다. 주소만 바꿔서 아무 사이트나
  * 이 앱 안에 띄우게 할 수는 없다.
@@ -45,9 +52,21 @@ export default function ApplyPage() {
   const [reloads, setReloads] = useState(0)
   // 확장 프로그램은 화면이 열릴 때 표시를 남긴다. 설치한 뒤에는 새로고침해야 보인다.
   const [extension] = useState(extensionVersion)
-  const [filling, setFilling] = useState(false)
+  // 채우는 중이면 채우는 방식. plain은 이름이 같은 칸만 채우기, agent는 AI 자동입력이다.
+  const [filling, setFilling] = useState<'plain' | 'agent' | null>(null)
   // 자동입력 결과. 다른 공고로 넘어가면 보이지 않게 어느 공고의 결과인지 같이 둔다.
-  const [result, setResult] = useState<{ url: string; done: boolean; text: string } | null>(null)
+  // log는 AI가 한 일, summary는 Claude가 마지막에 남긴 정리다.
+  const [result, setResult] = useState<{
+    url: string
+    done: boolean | null
+    text: string | null
+    log: string[]
+    summary: string | null
+  } | null>(null)
+  const running = useRef<AbortController | null>(null)
+
+  // AI가 채우는 도중에 화면을 떠나면 멈춘다.
+  useEffect(() => () => running.current?.abort(), [])
 
   // 주소를 같이 돌려받아, 공고가 바뀐 직후 앞 공고의 페이지가 잠깐 보이지 않게 한다.
   const data = useLiveQuery(
@@ -55,12 +74,13 @@ export default function ApplyPage() {
       url,
       posting: url === null ? undefined : await db.postings.get(url),
       profile: await loadProfile(),
+      apiKey: (await loadApiKey()) ?? '',
     }),
     [url],
   )
 
   if (data === undefined || data.url !== url) return null
-  const { posting, profile } = data
+  const { posting, profile, apiKey } = data
 
   if (posting === undefined) {
     return (
@@ -86,15 +106,58 @@ export default function ApplyPage() {
       ? NEEDS_EXTENSION
       : entries.length === 0
         ? '저장된 인적사항이 없어 채울 내용이 없습니다.'
-        : filling
-          ? '왼쪽 페이지를 채우는 중입니다.'
-          : null
+        : filling === 'agent'
+          ? 'AI가 왼쪽 페이지를 채우는 중입니다. 끝날 때까지 왼쪽 페이지는 그대로 두세요.'
+          : filling === 'plain'
+            ? '왼쪽 페이지를 채우는 중입니다.'
+            : null
 
-  const autofill = async () => {
-    setFilling(true)
+  // 예전 확장 프로그램(1.0.0)은 이름이 같은 칸 채우기만 한다.
+  const agentReady = extension !== null && versionAtLeast(extension, AGENT_EXTENSION_VERSION)
+  const agentOn = embedded && agentReady && apiKey !== ''
+
+  /** 이름이 같은 빈 칸만 채운다. */
+  const plainFill = async () => {
+    setFilling('plain')
     const answer = await fillEmbeddedPages(entries)
-    setResult({ url: posting.url, ...fillNotice(answer) })
-    setFilling(false)
+    setResult({ url: posting.url, ...fillNotice(answer), log: [], summary: null })
+    setFilling(null)
+  }
+
+  /** Claude가 왼쪽 양식을 보고 채우게 한다. */
+  const agentFill = async () => {
+    const controller = new AbortController()
+    running.current = controller
+    const { items, values } = agentItems(profile)
+    const log: string[] = []
+    const filled = new Set<string>()
+    const show = (done: boolean | null, text: string | null, summary: string | null = null) =>
+      setResult({ url: posting.url, done, text, log: [...log], summary })
+
+    setFilling('agent')
+    show(null, null)
+    try {
+      const outcome = await runFormAgent({
+        apiKey,
+        items,
+        // 내 정보의 내용은 확장 프로그램에만 건넨다. Claude를 부르는 쪽에는 항목 이름만 간다.
+        pages: embeddedPages(values),
+        signal: controller.signal,
+        onProgress: (event) => {
+          if (event.kind === 'filled') filled.add(event.item)
+          log.push(agentLogLine(event))
+          show(null, null)
+        },
+      })
+      const notice = agentNotice(outcome)
+      show(notice.done, notice.text, outcome.summary || null)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'AI 자동입력을 하다가 문제가 생겼습니다.'
+      show(false, agentFailure(reason, [...filled]))
+    } finally {
+      if (running.current === controller) running.current = null
+      setFilling(null)
+    }
   }
 
   return (
@@ -170,14 +233,30 @@ export default function ApplyPage() {
           blocked={blocked}
           notice={shown?.text ?? null}
           noticeIsWarning={shown?.done === false}
-          onAutofill={autofill}
+          onAutofill={() => void (agentOn ? agentFill() : plainFill())}
         >
           {embedded && extension === null && <ExtensionInstall />}
           {embedded && extension !== null && (
-            <p id="extension-ready" className="mt-2 text-xs text-stone-500">
-              자동입력 확장 프로그램({extension})이 연결되어 있습니다. 누르면 왼쪽 페이지에서 이름이 내 정보 항목과
-              같은 빈 칸을 채웁니다. 이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
-            </p>
+            <>
+              <p id="extension-ready" className="mt-2 text-xs text-stone-500">
+                자동입력 확장 프로그램({extension})이 연결되어 있습니다.{' '}
+                {agentOn
+                  ? '누르면 Claude가 왼쪽 양식을 읽고 내 정보를 알맞은 칸에 넣습니다.'
+                  : '누르면 왼쪽 페이지에서 이름이 내 정보 항목과 같은 빈 칸을 채웁니다.'}{' '}
+                이미 내용이 있는 칸은 건드리지 않고 제출도 하지 않습니다.
+              </p>
+              <AgentBox
+                apiKey={apiKey}
+                extensionReady={agentReady}
+                running={filling === 'agent'}
+                log={shown?.log ?? []}
+                summary={shown?.summary ?? null}
+                onStop={() => running.current?.abort()}
+                onPlainFill={() => void plainFill()}
+                plainBlocked={blocked !== null}
+              />
+              {!agentReady && <ExtensionInstall update />}
+            </>
           )}
         </ProfilePanel>
       </div>

@@ -1,11 +1,26 @@
 import { fillFormOnPage } from '../domain/autofillPage.ts'
+import { agentOnPage } from '../domain/pageAgent.ts'
 import { SOURCE_DOMAINS, SOURCE_NAMES } from '../domain/sources.ts'
 import type { ZipEntry } from '../domain/zip.ts'
 import background from './background.js?raw'
 import bridge from './bridge.js?raw'
 
 /** 확장 프로그램의 버전. 확장 프로그램의 파일이나 주고받는 말이 바뀌면 올린다. */
-export const EXTENSION_VERSION = '1.0.0'
+export const EXTENSION_VERSION = '1.1.0'
+
+/** AI 자동입력을 할 수 있는 가장 낮은 확장 프로그램 버전. 이보다 낮으면 이름이 같은 칸 채우기만 된다. */
+export const AGENT_EXTENSION_VERSION = '1.1.0'
+
+/** 설치된 확장 프로그램의 버전이 needed 이상인지 본다. */
+export function versionAtLeast(installed: string, needed: string): boolean {
+  const numbers = (version: string) => version.split('.').map((part) => Number.parseInt(part, 10) || 0)
+  const [have, want] = [numbers(installed), numbers(needed)]
+  for (let index = 0; index < Math.max(have.length, want.length); index++) {
+    const difference = (have[index] ?? 0) - (want[index] ?? 0)
+    if (difference !== 0) return difference > 0
+  }
+  return true
+}
 
 /** 내려받는 파일의 이름. 압축을 풀면 같은 이름의 폴더가 된다. */
 export const EXTENSION_ZIP_NAME = 'apply-desk-extension.zip'
@@ -23,7 +38,8 @@ function appPattern(appUrl: string): string {
  * 자동입력 확장 프로그램의 파일들을 만든다. appUrl은 이 앱이 열려 있는 주소(끝이 /인 폴더 주소)다.
  *
  * 확장 프로그램은 그 주소의 앱 화면과 사람인, 잡코리아, 링커리어 페이지에서만 동작한다.
- * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를 글자 그대로 담는다.
+ * 칸을 채우는 코드는 즐겨찾기 버튼과 같은 함수(fillFormOnPage)를, AI 자동입력이 양식을 읽고 만지는 코드는
+ * agentOnPage를 글자 그대로 담는다.
  */
 export function extensionFiles(appUrl: string): ZipEntry[] {
   const app = appPattern(appUrl)
@@ -31,7 +47,7 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     manifest_version: 3,
     name: 'apply-desk 자동입력',
     version: EXTENSION_VERSION,
-    description: `apply-desk의 지원하기 화면에서 자동입력을 누르면, 그 화면 안에 열린 ${SOURCE_NAMES} 페이지의 빈 칸에 내 정보를 채웁니다.`,
+    description: `apply-desk의 지원하기 화면에서 자동입력을 누르면, 그 화면 안에 열린 ${SOURCE_NAMES} 페이지의 양식에 내 정보를 채웁니다.`,
     permissions: ['scripting'],
     host_permissions: [app, ...SOURCE_DOMAINS.map((domain) => `https://*.${domain}/*`)],
     background: { service_worker: 'background.js' },
@@ -48,10 +64,23 @@ export function extensionFiles(appUrl: string): ZipEntry[] {
     '',
   ].join('\n')
 
+  const agent = [
+    '// apply-desk 앱의 AI 자동입력 코드(src/domain/pageAgent.ts)에서 만든 파일.',
+    '// 채용 사이트 페이지 안에서 실행된다. 양식의 칸 이름과 선택지를 읽고, 시킨 칸을 채우거나 선택지를 펼치는 버튼을 누른다.',
+    '// 이미 내용이 있는 칸은 건드리지 않고, 제출 버튼이나 제출·저장·동의 같은 말이 적힌 것은 누르지 않는다.',
+    'self.applyDeskAgent = function (command) {',
+    '  // apply-desk 화면 자체(탭의 맨 위 페이지)는 읽지도 만지지도 않는다.',
+    '  if (window === window.top) return null',
+    `  return (${agentOnPage.toString()})(command)`,
+    '}',
+    '',
+  ].join('\n')
+
   return [
     { name: 'manifest.json', text: `${JSON.stringify(manifest, null, 2)}\n` },
     { name: 'background.js', text: background },
     { name: 'bridge.js', text: bridge },
     { name: 'fill.js', text: fill },
+    { name: 'agent.js', text: agent },
   ]
 }

@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
+import { explainClaudeError, type ErrorWords } from './claudeErrors.ts'
 import { parsePostingsText, type ImportResult } from './domain/importPostings.ts'
 import { buildSearchPrompt, SEARCH_LIMITS, SEARCH_SYSTEM_PROMPT } from './domain/searchPrompt.ts'
 import { keepFromSources, SOURCE_DOMAINS } from './domain/sources.ts'
@@ -31,6 +32,13 @@ export interface SearchRequest {
   fetch?: typeof globalThis.fetch
 }
 
+const ERROR_WORDS: ErrorWords = {
+  stopped: '찾기를 중단했습니다.',
+  failed: '공고를 찾다가 문제가 생겼습니다. 다시 시도해 주세요.',
+  forbidden:
+    '이 API 키로는 공고 찾기에 필요한 기능을 쓸 수 없습니다. Claude 콘솔에서 키의 권한과 웹 검색 사용 설정을 확인해 주세요.',
+}
+
 /** 찾지 못한 이유. message는 사용자에게 그대로 보여 주는 문장이다. */
 export class SearchError extends Error {}
 
@@ -38,8 +46,8 @@ export class SearchError extends Error {}
  * 분야에 맞는 인턴 공고를 Claude가 사람인, 잡코리아, 링커리어에서 찾게 하고, 규격에 맞는 공고를 돌려준다.
  * Claude가 다른 사이트의 공고를 섞어 답해도 여기서 걸러, 세 사이트의 공고만 돌려준다.
  *
- * Claude API로 나가는 요청은 여기뿐이다. 분야와 오늘 날짜만 보내고,
- * 내 정보와 답안은 보내지 않는다.
+ * Claude API로 나가는 요청은 여기와 AI 자동입력(formAgent.ts) 두 곳뿐이다.
+ * 여기서는 분야와 오늘 날짜만 보내고, 내 정보와 답안은 보내지 않는다.
  */
 export async function searchPostings(request: SearchRequest): Promise<ImportResult> {
   // SDK는 찾기를 누를 때만 내려받는다.
@@ -52,7 +60,7 @@ export async function searchPostings(request: SearchRequest): Promise<ImportResu
     }
     return keepFromSources(result)
   } catch (error) {
-    throw error instanceof SearchError ? error : new SearchError(explain(error, sdk))
+    throw error instanceof SearchError ? error : new SearchError(explainClaudeError(error, sdk, ERROR_WORDS))
   }
 }
 
@@ -175,39 +183,4 @@ export function echoable(content: BetaContentBlock[]): BetaContentBlockParam[] {
     if (block.type === 'server_tool_use') return answered.has(block.id)
     return !['thinking', 'redacted_thinking', 'tool_use'].includes(block.type)
   })
-}
-
-function explain(error: unknown, sdk: typeof import('@anthropic-ai/sdk')): string {
-  if (error instanceof sdk.APIUserAbortError) return '찾기를 중단했습니다.'
-  if (error instanceof sdk.APIConnectionTimeoutError) {
-    return '응답이 너무 오래 걸려 멈췄습니다. 잠시 뒤에 다시 시도해 주세요.'
-  }
-  if (error instanceof sdk.APIConnectionError) {
-    return 'Claude API에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.'
-  }
-  if (!(error instanceof sdk.APIError)) {
-    return '공고를 찾다가 문제가 생겼습니다. 다시 시도해 주세요.'
-  }
-
-  // 스트리밍 도중에 난 오류는 상태 코드가 없으므로 오류 종류를 먼저 본다.
-  const kind = error.type ?? error.status
-  if (kind === 'authentication_error' || kind === 401) {
-    return 'API 키가 맞지 않습니다. 키를 지우고 다시 넣어 주세요.'
-  }
-  if (kind === 'billing_error' || kind === 402 || /credit balance/i.test(error.message)) {
-    return 'API 사용 금액(크레딧)이 부족합니다. Claude 콘솔에서 충전한 뒤 다시 시도해 주세요.'
-  }
-  if (kind === 'permission_error' || kind === 403) {
-    return '이 API 키로는 공고 찾기에 필요한 기능을 쓸 수 없습니다. Claude 콘솔에서 키의 권한과 웹 검색 사용 설정을 확인해 주세요.'
-  }
-  if (kind === 'rate_limit_error' || kind === 429) {
-    return '짧은 시간에 요청이 너무 많았습니다. 1분쯤 뒤에 다시 시도해 주세요.'
-  }
-  if (kind === 'overloaded_error' || kind === 'api_error' || kind === 'timeout_error' || (error.status ?? 0) >= 500) {
-    return 'Claude API가 지금 혼잡합니다. 잠시 뒤에 다시 시도해 주세요.'
-  }
-  // 미리 알아 둔 경우가 아니면 API가 알려 준 이유를 그대로 붙여, 무엇을 고쳐야 할지 찾을 수 있게 한다.
-  const code = error.status ? ` (오류 코드 ${error.status})` : ''
-  const reason = error.apiMessage ? ` API가 알려 준 이유: ${error.apiMessage}` : ''
-  return `Claude API가 요청을 받아들이지 않았습니다${code}.${reason}`
 }

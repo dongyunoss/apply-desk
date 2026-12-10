@@ -1,18 +1,17 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
+import ApiKeyBox from '../components/ApiKeyBox.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
 import { fieldClass } from '../components/fieldClass.ts'
 import ImportOutcome, { type Outcome } from '../components/ImportOutcome.tsx'
-import { deleteApiKey, loadApiKey, saveApiKey, savePostings } from '../db.ts'
+import { loadApiKey, savePostings } from '../db.ts'
 import { COLLECTED_AT, countCollected, findCollected } from '../domain/collected.ts'
 import { CATEGORY_EXAMPLES } from '../domain/searchPrompt.ts'
 import { SOURCE_NAMES } from '../domain/sources.ts'
 import { CollectError, collectPostings, RELAY } from '../liveCollect.ts'
 import { searchPostings, type SearchProgress } from '../postingSearch.ts'
 import type { SearchArrival } from './AnswersPage.tsx'
-
-const KEY_PAGE = 'https://platform.claude.com/settings/keys'
 
 /** 화면에 보여 줄 중계 서비스의 주소. "r.jina.ai" */
 const RELAY_NAME = new URL(RELAY).hostname
@@ -224,7 +223,12 @@ function LiveSearch({ category }: { category: string }) {
         있습니다.
       </p>
 
-      {apiKey !== undefined && <ApiKey apiKey={apiKey} locked={searching} />}
+      {apiKey !== undefined && (
+        <ApiKeyBox apiKey={apiKey} locked={searching}>
+          이 브라우저에만 저장하고, 공고를 찾을 때 Claude API(Anthropic)로만 보냅니다. 찾을 때마다 내 계정에 API
+          사용료가 듭니다. 보내는 내용은 분야뿐이고, 내 정보와 답안은 보내지 않습니다.
+        </ApiKeyBox>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button
@@ -257,74 +261,4 @@ function LiveSearch({ category }: { category: string }) {
       {outcome && <ImportOutcome outcome={outcome} />}
     </details>
   )
-}
-
-/** Claude API 키를 넣고 지우는 칸. 키는 이 브라우저에만 저장한다. */
-function ApiKey({ apiKey, locked }: { apiKey: string; locked: boolean }) {
-  const [draft, setDraft] = useState('')
-
-  if (apiKey) {
-    return (
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-medium">Claude API 키</span>
-        <span className="font-mono text-stone-600">{mask(apiKey)}</span>
-        <span className="text-stone-500">이 브라우저에 저장됨</span>
-        <button
-          type="button"
-          onClick={() => void deleteApiKey()}
-          disabled={locked}
-          className={buttonClass.secondary}
-        >
-          키 지우기
-        </button>
-      </div>
-    )
-  }
-
-  const save = () => {
-    void saveApiKey(draft)
-    setDraft('')
-  }
-
-  return (
-    <div className="mt-4">
-      <label htmlFor="apiKey" className="block text-sm font-medium">
-        Claude API 키
-      </label>
-      <div className="mt-1 flex gap-2">
-        <input
-          id="apiKey"
-          type="password"
-          autoComplete="off"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // 키를 넣고 Enter를 누르면 찾기가 아니라 키 저장을 한다.
-            if (e.key !== 'Enter') return
-            e.preventDefault()
-            if (draft.trim()) save()
-          }}
-          placeholder="sk-ant-..."
-          className={fieldClass}
-        />
-        <button type="button" onClick={save} disabled={!draft.trim()} className={buttonClass.secondary}>
-          키 저장
-        </button>
-      </div>
-      <p className="mt-2 text-xs text-stone-500">
-        키는{' '}
-        <a href={KEY_PAGE} target="_blank" rel="noreferrer" className="underline">
-          Claude 콘솔
-        </a>
-        에서 만듭니다. 이 브라우저에만 저장하고, 공고를 찾을 때 Claude API(Anthropic)로만 보냅니다.
-        찾을 때마다 내 계정에 API 사용료가 듭니다. 보내는 내용은 분야뿐이고, 내 정보와 답안은 보내지
-        않습니다.
-      </p>
-    </div>
-  )
-}
-
-/** 키 전체가 화면에 보이지 않게 끝 네 글자만 남긴다. */
-function mask(key: string): string {
-  return `…${key.slice(-4)}`
 }

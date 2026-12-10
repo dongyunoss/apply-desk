@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
-import { EXTENSION_VERSION, extensionFiles } from './extensionFiles.ts'
+import type { PageAnswer, PageCommand } from '../domain/pageAgent.ts'
+import { AGENT_EXTENSION_VERSION, EXTENSION_VERSION, extensionFiles, versionAtLeast } from './extensionFiles.ts'
 
 const file = (name: string, appUrl = 'https://dongyunoss.github.io/apply-desk/') => {
   const found = extensionFiles(appUrl).find((entry) => entry.name === name)
@@ -10,12 +11,13 @@ const file = (name: string, appUrl = 'https://dongyunoss.github.io/apply-desk/')
 }
 
 describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
-  it('파일 네 개를 만든다', () => {
+  it('파일 다섯 개를 만든다', () => {
     expect(extensionFiles('https://dongyunoss.github.io/apply-desk/').map((entry) => entry.name)).toEqual([
       'manifest.json',
       'background.js',
       'bridge.js',
       'fill.js',
+      'agent.js',
     ])
   })
 
@@ -45,12 +47,21 @@ describe('extensionFiles: 확장 프로그램이 동작하는 범위', () => {
 describe('extensionFiles: 화면과 주고받는 말', () => {
   it('화면이 쓰는 말과 확장 프로그램이 쓰는 말이 같다', () => {
     const bridge = file('bridge.js')
-    expect(bridge).toContain("message.applyDesk !== 'fill-request'")
-    expect(bridge).toContain("applyDesk: 'fill-result'")
+    expect(bridge).toContain("'fill-request': { result: 'fill-result'")
+    expect(bridge).toContain("'agent-request': { result: 'agent-result'")
     expect(bridge).toContain('dataset.applyDeskExtension')
-    expect(bridge).toContain("kind: 'fill'")
-    expect(file('background.js')).toContain("message.kind !== 'fill'")
-    expect(file('background.js')).toContain('self.applyDeskFill')
+    expect(bridge).toContain("kind: 'fill', entries: message.entries")
+    expect(bridge).toContain("kind: 'agent', command: message.command")
+    const background = file('background.js')
+    expect(background).toContain("message.kind === 'fill'")
+    expect(background).toContain('self.applyDeskFill')
+    expect(background).toContain("message.kind === 'agent'")
+    expect(background).toContain('self.applyDeskAgent')
+    expect(background).toContain("importScripts('fill.js', 'agent.js')")
+  })
+
+  it('확장 프로그램은 탭의 맨 위 페이지에 붙은 자기 스크립트가 보낸 요청만 받는다', () => {
+    expect(file('background.js')).toContain('sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0')
   })
 
   it('화면 자신이 보낸 요청만 받는다', () => {
@@ -95,5 +106,54 @@ describe('fill.js: 채용 사이트 페이지 안에서 도는 코드', () => {
     document.body.innerHTML = '<label for="x">추천인</label><input id="x">'
     expect(load(true)(entries)).toEqual([])
     expect(document.querySelector('[role=status]')).toBeNull()
+  })
+})
+
+describe('agent.js: AI 자동입력이 채용 사이트 페이지 안에서 돌리는 코드', () => {
+  /** agent.js를 실행해 applyDeskAgent를 꺼낸다. inFrame이면 프레임 안에서 도는 것처럼 꾸민다. */
+  const load = (inFrame: boolean) => {
+    const self: { applyDeskAgent?: (command: PageCommand) => Promise<PageAnswer> | null } = {}
+    new Function('self', 'window', file('agent.js'))(self, inFrame ? { top: {} } : window)
+    if (self.applyDeskAgent === undefined) throw new Error('applyDeskAgent가 없습니다')
+    return self.applyDeskAgent
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+    delete (globalThis as { __applyDeskAgent?: unknown }).__applyDeskAgent
+  })
+
+  it('프레임 안에서는 양식을 읽고, 시킨 칸을 채운다', async () => {
+    document.body.innerHTML = '<label for="n">지원자명</label><input id="n">'
+    const agent = load(true)
+
+    const looked = await agent({ kind: 'look', secrets: ['김가상'] })
+    if (looked?.kind !== 'look') throw new Error('양식을 읽지 못했습니다')
+    expect(looked.page.fields).toMatchObject([{ kind: 'text', label: '지원자명', filled: false }])
+
+    const acted = await agent({
+      kind: 'act',
+      steps: [{ do: 'fill', id: looked.page.fields[0].id, item: '성명', part: 'whole' }],
+      values: { 성명: '김가상' },
+      settleMs: 0,
+    })
+    expect(acted).toEqual({ kind: 'act', results: [{ index: 0, result: { ok: true } }] })
+    expect((document.getElementById('n') as HTMLInputElement).value).toBe('김가상')
+  })
+
+  it('맨 위 페이지(apply-desk 화면)는 읽지도 만지지도 않는다', () => {
+    document.body.innerHTML = '<label for="n">지원자명</label><input id="n">'
+    expect(load(false)({ kind: 'look', secrets: [] })).toBeNull()
+  })
+})
+
+describe('versionAtLeast', () => {
+  it('설치된 확장 프로그램이 AI 자동입력을 할 수 있는 버전인지 가린다', () => {
+    expect(versionAtLeast('1.0.0', AGENT_EXTENSION_VERSION)).toBe(false)
+    expect(versionAtLeast(EXTENSION_VERSION, AGENT_EXTENSION_VERSION)).toBe(true)
+    expect(versionAtLeast('1.10.0', '1.9.3')).toBe(true)
+    expect(versionAtLeast('2.0', '1.9.3')).toBe(true)
+    expect(versionAtLeast('1.1', '1.1.0')).toBe(true)
+    expect(versionAtLeast('', '1.1.0')).toBe(false)
   })
 })
