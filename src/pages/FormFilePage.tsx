@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import ApiKeyBox from '../components/ApiKeyBox.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
@@ -8,7 +8,7 @@ import { addFormFile, db, deleteFormFile, loadApiKey, loadFormFileBytes, loadPro
 import { agentItems } from '../domain/agentPrompt.ts'
 import { buildAutofillEntries } from '../domain/autofillBookmarklet.ts'
 import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from '../domain/formDoc.ts'
-import { applyPicks, outlineDoc, OutlineError } from '../domain/formDocAi.ts'
+import { applyPicks, outlineDoc, OutlineError, plannedCells, type DocOutline, type DocPick } from '../domain/formDocAi.ts'
 import { filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from '../domain/formFile.ts'
 import type { ProfileItem } from '../domain/profile.ts'
 import { FormFileError } from '../domain/zipFile.ts'
@@ -217,6 +217,15 @@ function FileList({ files }: { files: FormFileRecord[] }) {
 interface Filling {
   edits: DocEdits
   filled: FillResult['filled']
+  /** AI가 채울 수 있다고 판별한 칸. 문단의 key → 들어갈 항목 이름들. 화면에 표시만 한다. */
+  planned?: Record<string, string>
+}
+
+/** AI가 양식을 읽고 판별한 것. 자동입력을 누르면 이대로 채운다. */
+interface Plan {
+  outline: DocOutline
+  picks: DocPick[]
+  missing: string[]
 }
 
 /** 양식 파일 하나를 보면서 고치는 칸. 고친 내용은 바로 저장한다. */
@@ -237,6 +246,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     latest.current = filling
   }, [filling])
   const autoStarted = useRef(false)
+  const [plan, setPlan] = useState<Plan | null>(null)
 
   useEffect(() => {
     let live = true
@@ -271,64 +281,94 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   }
 
   const saved = profile.filter((item) => item.value.trim() !== '')
-  const blocked = file === null ? '양식을 읽고 나면 누를 수 있습니다.' : saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : null
+  const blocked = file === null ? '양식을 읽고 나면 누를 수 있습니다.' : saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : aiBusy ? 'AI가 양식을 읽는 중입니다. 끝나면 누를 수 있습니다.' : null
 
-  const autofill = () => {
-    if (file === null) return
-    // 앞서 채운 칸이 그대로 차 있는 항목은 다시 채우지 않는다. 같은 이름의 다른 칸에 또 들어가지 않게 하려는 것이다.
-    const standing = filling.filled.filter((one) => (filling.edits[one.key] ?? '').trim() !== '')
-    const entries = buildAutofillEntries(profile).filter((entry) => !standing.some((one) => one.label === entry.label))
-    const result = fillDoc(file.blocks, entries, filling.edits)
-    setFilling({ edits: result.edits, filled: [...standing, ...result.filled] })
-    setNotice(
-      result.filled.length === 0 && standing.length > 0
-        ? { done: false, text: '더 채울 칸을 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' }
-        : fillDocNotice(result.filled),
-    )
-  }
+  const { items, values } = useMemo(() => agentItems(profile), [profile])
+  const planned = useMemo(
+    () => (plan === null ? {} : plannedCells(plan.outline, plan.picks, values, filling.edits)),
+    [plan, values, filling.edits],
+  )
+  const moreOf = (missing: string[]) =>
+    missing.length === 0 ? '' : ` 양식에는 있지만 내 정보에 없는 항목: ${missing.join(', ')}. 내 정보에 이 이름으로 적어 두면 다음에 채워집니다.`
+  const problemText = (error: unknown) =>
+    error instanceof OutlineError || error instanceof FormFileAgentError ? error.message : 'AI가 양식을 읽다가 문제가 생겼습니다. 다시 시도해 주세요.'
 
-  /** Claude가 양식을 읽고 고른 빈 칸에 내 정보를 넣는다. 내용을 넣는 일은 이 브라우저 안에서 한다. */
-  const aiFill = async () => {
-    if (file === null || !apiKey || aiBusy) return
+  /**
+   * Claude가 양식을 읽고, 내 정보로 채울 수 있는 빈 칸을 판별한다. 채우지는 않고 화면에 표시만 한다.
+   * 판별한 것을 돌려준다. 하지 못했으면 까닭을 알리고 null을 돌려준다.
+   */
+  const analyze = async (quiet = false): Promise<Plan | null> => {
+    if (file === null || !apiKey || aiBusy) return null
     setAiBusy(true)
-    setNotice({ done: true, text: 'AI가 양식을 읽고 채울 칸을 고르는 중입니다…' })
+    if (!quiet) setNotice({ done: true, text: 'AI가 양식을 읽고 채울 수 있는 칸을 찾는 중입니다…' })
     try {
-      const { items, values } = agentItems(profile)
       const outline = outlineDoc(file.blocks, latest.current.edits, Object.values(values))
-      const { picks, missing } = await pickBlanks({ apiKey, items, outline: outline.text })
-      const more =
-        missing.length === 0 ? '' : ` 양식에는 있지만 내 정보에 없는 항목: ${missing.join(', ')}. 내 정보에 이 이름으로 적어 두고 다시 누르면 채워집니다.`
-      const now = latest.current
-      const result = applyPicks(outline, picks, values, now.edits)
-      setFilling({ edits: result.edits, filled: [...now.filled, ...result.filled] })
-      const labels = [...new Set(result.filled.map((one) => one.label))]
-      setNotice(
-        labels.length === 0
-          ? { done: false, text: 'AI가 양식을 읽었지만 내 정보를 넣을 빈 칸을 더 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' + more }
-          : {
-              done: true,
-              text: `AI가 양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. 틀린 칸이 있을 수 있으니 내용을 확인하고 고친 뒤 내려받으세요.${more}`,
-            },
-      )
+      const found: Plan = { outline, ...(await pickBlanks({ apiKey, items, outline: outline.text })) }
+      setPlan(found)
+      if (!quiet) {
+        const cells = plannedCells(outline, found.picks, values, latest.current.edits)
+        const labels = [...new Set(Object.values(cells).flatMap((one) => one.split(', ')))]
+        setNotice(
+          labels.length === 0
+            ? { done: false, text: 'AI가 양식을 읽었지만 내 정보로 채울 수 있는 빈 칸을 찾지 못했습니다.' + moreOf(found.missing) }
+            : {
+                done: true,
+                text: `AI가 채울 수 있는 칸 ${Object.keys(cells).length}곳을 찾았습니다(${labels.join(', ')}). 파란 점선으로 표시한 칸입니다. 자동입력을 누르면 채워집니다.${moreOf(found.missing)}`,
+              },
+        )
+      }
+      return found
     } catch (error) {
-      setNotice({
-        done: false,
-        text:
-          error instanceof OutlineError || error instanceof FormFileAgentError
-            ? error.message
-            : 'AI로 채우다가 문제가 생겼습니다. 다시 시도해 주세요.',
-      })
+      setNotice({ done: false, text: problemText(error) })
+      return null
     } finally {
       setAiBusy(false)
     }
   }
 
-  // 방금 올린 파일이고 키가 있으면, 누르지 않아도 AI가 한 번 읽고 채운다.
+  /**
+   * 자동입력. 이름이 같은 칸을 채우고, Claude API 키가 있으면 AI가 판별해 둔 칸도 채운다.
+   * 아직 판별하지 않았으면 먼저 판별한다. 내용을 넣는 일은 이 브라우저 안에서 한다.
+   */
+  const autofill = async () => {
+    if (file === null) return
+    // 앞서 채운 칸이 그대로 차 있는 항목은 다시 채우지 않는다. 같은 이름의 다른 칸에 또 들어가지 않게 하려는 것이다.
+    const standing = filling.filled.filter((one) => (filling.edits[one.key] ?? '').trim() !== '')
+    const entries = buildAutofillEntries(profile).filter((entry) => !standing.some((one) => one.label === entry.label))
+    const plain = fillDoc(file.blocks, entries, filling.edits)
+    let edits = plain.edits
+    let filled = [...standing, ...plain.filled]
+    let added = plain.filled
+    let more = ''
+    if (apiKey) {
+      setFilling({ edits, filled })
+      latest.current = { edits, filled }
+      const ready = plan ?? (await analyze(true))
+      if (ready === null) return
+      const ai = applyPicks(ready.outline, ready.picks, values, latest.current.edits)
+      edits = ai.edits
+      filled = [...latest.current.filled, ...ai.filled]
+      added = [...plain.filled, ...ai.filled]
+      more = moreOf(ready.missing)
+    }
+    setFilling({ edits, filled })
+    const labels = [...new Set(added.map((one) => one.label))]
+    setNotice(
+      labels.length === 0
+        ? { done: false, text: (standing.length > 0 ? '더 채울 칸을 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' : fillDocNotice([]).text) + more }
+        : {
+            done: true,
+            text: `양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. ${apiKey ? '틀린 칸이 있을 수 있으니 ' : ''}내용을 확인하고 고친 뒤 내려받으세요.${more}`,
+          },
+    )
+  }
+
+  // 방금 올린 파일이고 키가 있으면, AI가 한 번 읽고 채울 수 있는 칸을 표시해 둔다. 채우는 것은 자동입력을 누를 때다.
   const canAuto = arrived?.uploaded === true && file !== null && Boolean(apiKey) && saved.length > 0
   useEffect(() => {
     if (!canAuto || autoStarted.current) return
     autoStarted.current = true
-    void aiFill()
+    void analyze()
     // 올린 직후 한 번만 한다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canAuto])
@@ -336,6 +376,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const reset = () => {
     if (!window.confirm('고친 내용과 자동입력으로 채운 내용을 모두 지우고 올린 파일의 처음 상태로 되돌릴까요?')) return
     setFilling({ edits: {}, filled: [] })
+    setPlan(null)
     setNotice(null)
   }
 
@@ -388,7 +429,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         blocked={blocked}
         notice={notice?.text ?? null}
         noticeIsWarning={notice?.done === false}
-        onAutofill={autofill}
+        onAutofill={() => void autofill()}
         siteAutofill={false}
       >
         <p className="mt-3 text-xs text-stone-500">
@@ -398,18 +439,18 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">AI로 채우기</h3>
           <p className="mt-1 text-xs text-stone-500">
-            칸 이름이 내 정보 항목과 달라도(지원자명, H.P, 전자우편 등) Claude가 양식의 표를 읽고 알맞은 빈 칸을 골라 채웁니다. 키를 넣어
-            두면 파일을 올릴 때도 알아서 채웁니다.
+            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 표를 읽고 내 정보로 채울 수 있는 빈 칸을 판별해 파란 점선으로 표시합니다.
+            칸 이름이 내 정보 항목과 달라도(지원자명, H.P, 전자우편 등) 찾습니다. 위의 자동입력을 누르면 그 칸들이 채워집니다.
           </p>
           {apiKey ? (
             <button
               id="ai-fill"
               type="button"
-              onClick={() => void aiFill()}
+              onClick={() => void analyze()}
               disabled={blocked !== null || aiBusy}
-              className={`mt-3 w-full ${buttonClass.primary}`}
+              className={`mt-3 w-full ${buttonClass.secondary}`}
             >
-              {aiBusy ? 'AI가 양식을 읽는 중…' : 'AI로 채우기'}
+              {aiBusy ? 'AI가 양식을 읽는 중…' : plan === null ? '채울 칸 판별하기' : '채울 칸 다시 판별하기'}
             </button>
           ) : null}
           {apiKey !== undefined && (
@@ -430,7 +471,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         ) : file === null ? null : (
           <>
             <div id="form-doc" className="overflow-x-auto rounded-lg border border-stone-300 bg-white p-6 text-sm shadow-sm sm:p-8">
-              <Blocks blocks={file.blocks} filling={filling} onChange={change} top />
+              <Blocks blocks={file.blocks} filling={{ ...filling, planned }} onChange={change} top />
             </div>
             <p className="mt-3 text-xs text-stone-500">
               화면에는 글과 표만 간단히 보여 줍니다. 글꼴, 그림, 쪽 모양은 보이지 않아도 내려받은 파일에는 원래대로 들어 있습니다.
@@ -464,6 +505,7 @@ function Blocks({ blocks, filling, onChange, top = false }: BlocksProps) {
         para={block}
         value={filling.edits[block.key] ?? block.text}
         filled={isFilled(block, filling)}
+        plan={filling.planned?.[block.key]}
         top={top}
         onChange={onChange}
       />
@@ -518,12 +560,14 @@ interface ParaProps {
   para: DocPara
   value: string
   filled: boolean
+  /** AI가 이 칸에 넣을 수 있다고 판별한 항목 이름들. 없으면 undefined */
+  plan?: string
   top: boolean
   onChange: BlocksProps['onChange']
 }
 
 /** 문단 하나. 고칠 수 있는 문단은 눌러서 바로 고친다. 글자 모양은 넣을 수 없고 글만 고친다. */
-function Para({ para, value, filled, top, onChange }: ParaProps) {
+function Para({ para, value, filled, plan, top, onChange }: ParaProps) {
   const node = useRef<HTMLDivElement>(null)
   // 글은 React가 그리지 않고 직접 넣는다. 입력하는 동안 다시 그리면 커서가 맨 앞으로 튀기 때문이다.
   // 화면의 글이 값과 다를 때(자동입력, 되돌리기)만 바꿔 넣는다.
@@ -546,15 +590,17 @@ function Para({ para, value, filled, top, onChange }: ParaProps) {
       ref={node}
       data-key={para.key}
       data-filled={filled ? 'true' : undefined}
+      data-plan={plan}
+      title={plan === undefined ? undefined : `자동입력을 누르면 ${plan} 항목이 들어갑니다.`}
       role="textbox"
       aria-multiline="true"
       contentEditable="plaintext-only"
       suppressContentEditableWarning
       spellCheck={false}
       onInput={(event) => onChange(para, fromScreen(event.currentTarget.textContent ?? ''))}
-      className={`${look} cursor-text rounded-sm outline-none hover:bg-amber-50 focus:bg-amber-50 focus:ring-2 focus:ring-stone-400 ${
+      className={`${look} cursor-text rounded-sm ${plan === undefined ? 'outline-none' : ''} hover:bg-amber-50 focus:bg-amber-50 focus:ring-2 focus:ring-stone-400 ${
         filled ? 'bg-green-100' : ''
-      }`}
+      } ${plan === undefined ? '' : 'outline-2 -outline-offset-2 outline-sky-500 outline-dashed empty:before:text-xs empty:before:text-sky-700 empty:before:content-[attr(data-plan)]'}`}
     />
   )
 }

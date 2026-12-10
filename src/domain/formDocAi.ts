@@ -177,3 +177,19 @@ export function applyPicks(outline: DocOutline, picks: DocPick[], values: Record
   }
   return { edits, filled }
 }
+
+/**
+ * Claude가 고른 것 가운데 지금 채울 수 있는 칸을, 채울 문단의 key → 들어갈 항목 이름들로 돌려준다.
+ * 채우기 전에 어느 칸이 채워질지 화면에 표시하는 데 쓴다.
+ */
+export function plannedCells(outline: DocOutline, picks: DocPick[], values: Record<string, string>, current: DocEdits): Record<string, string> {
+  const planned: Record<string, string> = {}
+  for (const pick of picks) {
+    const para = outline.targets.get(pick.blank)
+    if (para === undefined || Object.hasOwn(planned, para.key)) continue
+    if (Object.hasOwn(current, para.key) ? !BLANK.test(current[para.key]) : !fillable(para.text)) continue
+    const made = fillTemplate(pick.text, values)
+    if (made !== null) planned[para.key] = [...new Set(made.items)].join(', ')
+  }
+  return planned
+}
