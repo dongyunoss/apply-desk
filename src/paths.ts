@@ -2,3 +2,8 @@
 export function answersPath(postingUrl: string): string {
   return `/answers?url=${encodeURIComponent(postingUrl)}`
 }
+
+/** 이 공고의 채용 사이트 페이지를 앱 안에서 여는 지원하기 화면의 주소. */
+export function applyPath(postingUrl: string): string {
+  return `/apply?url=${encodeURIComponent(postingUrl)}`
+}

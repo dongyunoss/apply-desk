@@ -29,6 +29,17 @@ export function sourceName(url: string): string | undefined {
 }
 
 /**
+ * 공고 페이지를 이 앱 화면 안에 넣어(iframe) 보여 줄 수 있는 주소인지 본다.
+ *
+ * 세 사이트의 공고 페이지는 다른 사이트의 화면 안에 들어가는 것을 막아 두지 않았다
+ * (2026-12-10에 X-Frame-Options와 frame-ancestors가 없는 것, 실제로 열리는 것을 확인).
+ * 다른 사이트는 확인하지 못했으므로 넣지 않는다. 이 앱이 https로 열리므로 http 주소도 넣을 수 없다.
+ */
+export function canEmbed(url: string): boolean {
+  return parse(url)?.protocol === 'https:' && sourceName(url) !== undefined
+}
+
+/**
  * 주소가 공고 하나의 페이지가 아니라 목록·검색 페이지인지 본다.
  * 그런 주소로 저장하면 지원하기를 눌러도 공고가 아닌 검색 화면이 열리고, 주소가 같은 공고끼리 덮어쓰게 된다.
  * 알아 둔 모양만 거르므로, 모르는 모양의 주소는 공고로 본다.

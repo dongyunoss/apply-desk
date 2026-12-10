@@ -9,6 +9,7 @@ import { countChars, resolveAnswer, type ResolvedAnswer } from '../domain/answer
 import { daysUntil, isClosed } from '../domain/deadline.ts'
 import type { FormField } from '../domain/posting.ts'
 import type { ProfileItem } from '../domain/profile.ts'
+import { canEmbed } from '../domain/sources.ts'
 
 interface AnswerSheetProps {
   posting: SavedPosting
@@ -40,8 +41,10 @@ export default function AnswerSheet({ posting, profile, overrides, autofilled, t
       </div>
       {!isClosed(posting.deadline, today) && (
         <p className="mt-2 text-xs text-stone-500">
-          지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 새 탭으로 열립니다. 지원서 작성과 제출은
-          그 사이트에서 직접 합니다.
+          {canEmbed(posting.url)
+            ? '지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 이 앱 안에서 열리고, 오른쪽에 저장된 인적사항이 같이 나옵니다.'
+            : '지원하기를 누르면 공고가 올라온 채용 사이트의 페이지가 새 탭으로 열립니다.'}{' '}
+          지원서 작성과 제출은 그 사이트에서 직접 합니다.
         </p>
       )}
 

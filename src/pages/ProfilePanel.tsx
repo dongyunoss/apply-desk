@@ -78,11 +78,12 @@ function SiteAutofill({ profile }: { profile: ProfileItem[] }) {
     <details className="mt-4 border-t border-stone-200 pt-3 text-sm">
       <summary className="cursor-pointer font-medium">채용 사이트에서 바로 채우기</summary>
       <p className="mt-2 text-stone-600">
-        이 앱은 다른 사이트의 지원서를 직접 채울 수 없어서, 즐겨찾기 버튼을 씁니다.
+        이 앱은 다른 사이트의 지원서를 직접 채울 수 없어서, 즐겨찾기 버튼을 씁니다. 이 앱 안에 열어 둔
+        채용 사이트에는 듣지 않고, 그 사이트를 새 탭으로 열었을 때 씁니다.
       </p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-stone-600">
         <li>아래 자동입력 버튼을 브라우저의 즐겨찾기 막대로 끌어다 놓습니다.</li>
-        <li>지원하기로 채용 사이트에 들어가 지원서 화면을 엽니다.</li>
+        <li>채용 사이트의 지원서 화면을 새 탭으로 엽니다. 지원하기 화면에서는 새 탭에서 열기를 누릅니다.</li>
         <li>즐겨찾기 막대의 자동입력을 누르면 이름이 같은 빈 칸에 내 정보가 채워집니다.</li>
       </ol>
       <a

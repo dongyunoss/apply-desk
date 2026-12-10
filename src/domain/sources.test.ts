@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Posting } from './posting.ts'
-import { isListingPage, keepFromSources, sourceName, SOURCE_DOMAINS } from './sources.ts'
+import { canEmbed, isListingPage, keepFromSources, sourceName, SOURCE_DOMAINS } from './sources.ts'
 
 describe('sourceName', () => {
   it.each([
@@ -86,5 +86,25 @@ describe('keepFromSources', () => {
     expect(result.postings).toEqual([])
     expect(result.errors).toHaveLength(2)
     expect(result.errors[0]).toBe('2번째 공고: 공고 제목이 없습니다')
+  })
+})
+
+describe('canEmbed', () => {
+  it.each([
+    'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1',
+    'https://www.jobkorea.co.kr/Recruit/GI_Read/1',
+    'https://linkareer.com/activity/1',
+  ])('세 사이트의 https 공고 페이지는 화면 안에 넣을 수 있다: %s', (url) => {
+    expect(canEmbed(url)).toBe(true)
+  })
+
+  it.each([
+    'https://example.com/careers/yesi-tech/frontend-intern',
+    'http://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=1',
+    'https://saramin.co.kr.example.com/zf_user/jobs/relay/view?rec_idx=1',
+    'javascript:alert(1)',
+    '주소가 아님',
+  ])('다른 사이트나 https가 아닌 주소는 넣지 않는다: %s', (url) => {
+    expect(canEmbed(url)).toBe(false)
   })
 })
