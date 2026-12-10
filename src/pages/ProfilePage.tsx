@@ -5,7 +5,10 @@ import { fieldClass, invalidFieldClass } from '../components/fieldClass.ts'
 import Page from '../components/Page.tsx'
 import { loadProfile, saveProfile } from '../db.ts'
 import { isDefaultItem, validateProfile, type ProfileItem } from '../domain/profile.ts'
+import { EXTENSION_VERSION, versionAtLeast } from '../extension/extensionFiles.ts'
+import { extensionVersion } from '../extensionBridge.ts'
 import { iconAiReady, popupReady, smartReady } from '../useProfileCopy.ts'
+import ExtensionInstall from './ExtensionInstall.tsx'
 
 /** 기본 항목 입력 칸의 예시 글. 모두 가상의 값이다. */
 const PLACEHOLDERS: Record<string, string> = {
@@ -30,6 +33,8 @@ export default function ProfilePage() {
 }
 
 function ProfileForm({ initial }: { initial: ProfileItem[] }) {
+  /** 설치된 자동입력 확장 프로그램의 버전. 없으면 null. */
+  const installed = extensionVersion()
   const [items, setItems] = useState(initial)
   const [saved, setSaved] = useState(initial)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -148,6 +153,8 @@ function ProfileForm({ initial }: { initial: ProfileItem[] }) {
               : ' Claude API 키를 넣어 두었으면 아이콘을 눌렀을 때 Claude가 양식을 읽고 채우는데, 그때 Claude로 가는 것은 항목의 이름과 내용의 종류뿐입니다.')}
         </p>
       )}
+      {/* 확장 프로그램이 없거나 지금 버전보다 낮으면 여기서 바로 받을 수 있게 한다. */}
+      {(installed === null || !versionAtLeast(installed, EXTENSION_VERSION)) && <ExtensionInstall update={installed !== null} />}
     </form>
   )
 }

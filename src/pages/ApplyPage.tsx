@@ -16,6 +16,7 @@ import { canEmbed, otherSite, SOURCE_NAMES, sourceName } from '../domain/sources
 import {
   AGENT_EXTENSION_VERSION,
   AUTO_EXTENSION_VERSION,
+  EXTENSION_VERSION,
   ICON_AI_EXTENSION_VERSION,
   POPUP_EXTENSION_VERSION,
   SITES_EXTENSION_VERSION,
@@ -554,7 +555,8 @@ function Applying({ posting, profile, apiKey, auto: savedAuto, today }: Applying
                 onPlainFill={() => void fillNow(false)}
                 plainBlocked={blocked !== null}
               />
-              {!iconAiReady && <ExtensionInstall update />}
+              {/* 설치된 것이 지금 버전보다 낮으면 새 버전을 받는 곳을 보여 준다. */}
+              {extension !== null && !versionAtLeast(extension, EXTENSION_VERSION) && <ExtensionInstall update />}
             </>
           )}
         </ProfilePanel>
