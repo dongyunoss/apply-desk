@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { parsePostingsText, type ImportResult } from './domain/importPostings.ts'
 import { buildSearchPrompt, SEARCH_LIMITS, SEARCH_SYSTEM_PROMPT } from './domain/searchPrompt.ts'
-import { keepFromSources } from './domain/sources.ts'
+import { keepFromSources, SOURCE_DOMAINS } from './domain/sources.ts'
 
 type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam
 type BetaContentBlock = Anthropic.Beta.Messages.BetaContentBlock
@@ -56,7 +56,28 @@ export async function searchPostings(request: SearchRequest): Promise<ImportResu
   }
 }
 
+/**
+ * 웹 검색을 세 사이트로 묶어서 묻는다.
+ *
+ * 묶지 않고 검색어로만 사이트를 정하면 다른 사이트의 결과가 대부분이어서 검색 횟수를 헛되이 쓴다.
+ * 다만 목록에 넣은 주소를 API가 받아 주지 않으면 요청 전체가 거절되므로(400), 그때는 묶지 않고 한 번 더 묻는다.
+ * 그 경우에도 답에 섞인 다른 사이트의 공고는 keepFromSources가 걸러 낸다.
+ */
 async function askClaude(request: SearchRequest, Client: typeof Anthropic): Promise<string> {
+  try {
+    return await converse(request, Client, SOURCE_DOMAINS)
+  } catch (error) {
+    if (!(error instanceof Client.BadRequestError) || !/domain/i.test(error.message)) throw error
+    return converse(request, Client, undefined)
+  }
+}
+
+/** Claude와 한 번의 찾기를 끝까지 주고받는다. searchDomains를 주면 웹 검색 결과가 그 사이트의 것만 나온다. */
+async function converse(
+  request: SearchRequest,
+  Client: typeof Anthropic,
+  searchDomains: string[] | undefined,
+): Promise<string> {
   const client = new Client({
     apiKey: request.apiKey,
     // 서버 없이 브라우저에서 사용자가 넣은 자기 키로 직접 부른다.
@@ -76,16 +97,15 @@ async function askClaude(request: SearchRequest, Client: typeof Anthropic): Prom
         max_tokens: 32000,
         system: SEARCH_SYSTEM_PROMPT,
         output_config: { effort: 'medium' },
-        // 도구의 allowed_domains로 사이트를 묶지는 않는다. Anthropic의 크롤러가 접근할 수 없는 도메인이
-        // 목록에 있으면 요청 전체가 거절될 수 있는데, 세 사이트가 그런지 확인하지 못했다.
-        // 사이트는 지시문으로 정하고, 답에 섞인 다른 사이트의 공고는 keepFromSources가 걸러 낸다.
         tools: [
           {
             type: 'web_search_20260318',
             name: 'web_search',
             max_uses: SEARCH_LIMITS.searches,
             user_location: { type: 'approximate', country: 'KR', timezone: 'Asia/Seoul' },
+            ...(searchDomains && { allowed_domains: searchDomains }),
           },
+          // 페이지 열기는 묶지 않는다. 대화에 나온 주소만 열 수 있어서, 세 사이트로 묶은 검색 결과에서 출발하게 된다.
           {
             type: 'web_fetch_20260318',
             name: 'web_fetch',

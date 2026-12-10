@@ -125,6 +125,9 @@ describe('searchPostings', () => {
       'web_fetch_20260318',
     ])
     expect(body.tools.map((tool: { max_uses: number }) => tool.max_uses)).toEqual([5, 10])
+    // 웹 검색만 세 사이트로 묶는다.
+    expect(body.tools[0].allowed_domains).toEqual(['saramin.co.kr', 'jobkorea.co.kr', 'linkareer.com'])
+    expect(body.tools[1]).not.toHaveProperty('allowed_domains')
     expect(body.messages).toHaveLength(1)
     expect(body.messages[0].content).toContain('분야: 마케팅\n')
     expect(body.messages[0].content).toContain('오늘 날짜는 2026-12-09입니다')
@@ -279,6 +282,33 @@ describe('searchPostings', () => {
     expect(error).toBeInstanceOf(SearchError)
     expect((error as SearchError).message).toContain(message)
     expect((error as SearchError).message).not.toMatch(/[a-z_]{6,}/)
+  })
+
+  it('사이트 목록 때문에 요청이 거절되면 웹 검색을 묶지 않고 한 번 더 묻는다', async () => {
+    // 거절하는 문장은 가정한 것이다. 실제 문장이 달라도 domain이라는 말이 들어 있으면 다시 묻는다.
+    const { fetch, calls } = fakeFetch(
+      apiError(400, 'invalid_request_error', 'tools.0.allowed_domains.0: domain is not accessible'),
+      reply({ blocks: [...webSearch('srvtoolu_1'), { type: 'text', text: ANSWER }] }),
+    )
+    const seen: SearchProgress[] = []
+
+    const result = await search(fetch, { onProgress: (progress: SearchProgress) => seen.push(progress) })
+
+    expect(result.postings).toEqual([POSTING])
+    expect(calls).toHaveLength(2)
+    expect(calls[1].body.tools[0]).not.toHaveProperty('allowed_domains')
+    expect(calls[1].body.messages).toEqual(calls[0].body.messages)
+    expect(seen).toEqual([{ searches: 1, pages: 0 }])
+  })
+
+  it('묶지 않고 다시 물어도 거절되면 그 이유를 보여 준다', async () => {
+    const { fetch, calls } = fakeFetch(
+      apiError(400, 'invalid_request_error', 'tools.0.allowed_domains.0: domain is not accessible'),
+      apiError(400, 'invalid_request_error', 'tools.0: unknown tool type'),
+    )
+
+    await expect(search(fetch)).rejects.toThrow('API가 알려 준 이유: tools.0: unknown tool type')
+    expect(calls).toHaveLength(2)
   })
 
   it('미리 알아 두지 못한 오류는 API가 알려 준 이유를 함께 보여 준다', async () => {

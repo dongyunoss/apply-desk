@@ -20,6 +20,22 @@ describe('buildSearchPrompt', () => {
     expect(prompt).not.toContain('example.com')
   })
 
+  it('검색어에 사이트 이름을 넣어 사이트마다 고루 찾게 한다', () => {
+    expect(prompt).toContain('검색어에 "사람인 데이터 분석 인턴 채용"처럼 사이트 이름을 넣어 사이트마다 고루 검색하고')
+    // 실제 검색에서 듣지 않은 지정 방식은 쓰지 않는다.
+    expect(prompt).not.toContain('site:')
+  })
+
+  it('목록·검색 페이지는 열어 보게 하고, 공고 하나의 주소만 적게 한다', () => {
+    expect(prompt).toContain('공고 목록이나 검색 결과 페이지이면, 그 페이지를 열어 공고 하나하나의 주소와 내용을 확인합니다.')
+    expect(prompt).toContain('url에는 공고 하나를 보여 주는 페이지의 주소를')
+    expect(prompt).toContain('공고마다 주소가 달라야 합니다.')
+  })
+
+  it('오래된 공고와 마감이 지난 공고는 빼게 한다', () => {
+    expect(prompt).toContain('마감일이 지난 공고와 지금도 모집하는지 알 수 없는 오래된 공고는 제외합니다.')
+  })
+
   it('페이지가 열리지 않을 때는 검색 결과에서 확인한 내용만 적게 한다', () => {
     expect(prompt).toContain('페이지가 열리지 않으면 검색 결과에서 확인한 내용만 적습니다.')
   })
