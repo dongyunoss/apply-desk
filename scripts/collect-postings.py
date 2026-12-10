@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""자동으로 찾기에 넣어 둘 인턴 공고를 사람인, 잡코리아, 링커리어에서 모아 src/domain/collected.json에 쓴다.
+"""공고 찾기가 세 사이트를 받지 못할 때 대신 쓸 인턴 공고를 사람인, 잡코리아, 링커리어에서 모아 src/domain/collected.json에 쓴다.
 
 Claude Code 세션(클라우드 VM)에서 돌린다. 세 사이트의 주소가 그 세션의 네트워크 설정에 허용되어 있어야 한다.
 

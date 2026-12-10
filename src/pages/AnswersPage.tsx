@@ -117,6 +117,7 @@ function readArrival(state: unknown): SearchArrival | null {
   const { outcome, found } = state as Partial<SearchArrival>
   if (typeof outcome?.added !== 'number' || typeof outcome.updated !== 'number') return null
   if (!Array.isArray(outcome.errors) || !Array.isArray(found)) return null
+  if (outcome.notes !== undefined && !Array.isArray(outcome.notes)) return null
   return { outcome, found }
 }
 

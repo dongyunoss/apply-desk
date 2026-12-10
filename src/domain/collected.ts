@@ -6,7 +6,7 @@ import type { Posting } from './posting.ts'
  * Claude가 사람인, 잡코리아, 링커리어에서 미리 찾아 둔 실제 인턴 공고.
  *
  * Claude Code 세션이 scripts/collect-postings.py로 모아 collected.json에 적어 둔 것이다.
- * 앱은 여기서 분야에 맞는 공고를 고르기만 하므로 API 키도, 밖으로 나가는 요청도 필요 없다.
+ * 공고 찾기(liveCollect.ts)가 세 사이트를 모두 받지 못했을 때 여기서 분야에 맞는 공고를 고른다.
  * 공고의 양식 항목은 채용 사이트에 나와 있지 않아 비어 있다.
  */
 const collected: Array<Posting & { category: string }> = data.postings

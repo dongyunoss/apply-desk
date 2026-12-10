@@ -38,7 +38,7 @@ export class SearchError extends Error {}
  * 분야에 맞는 인턴 공고를 Claude가 사람인, 잡코리아, 링커리어에서 찾게 하고, 규격에 맞는 공고를 돌려준다.
  * Claude가 다른 사이트의 공고를 섞어 답해도 여기서 걸러, 세 사이트의 공고만 돌려준다.
  *
- * 이 앱에서 밖으로 나가는 요청은 여기뿐이다. 분야와 오늘 날짜만 Claude API로 보내고,
+ * Claude API로 나가는 요청은 여기뿐이다. 분야와 오늘 날짜만 보내고,
  * 내 정보와 답안은 보내지 않는다.
  */
 export async function searchPostings(request: SearchRequest): Promise<ImportResult> {

@@ -5,10 +5,12 @@ export interface Outcome {
   added: number
   updated: number
   errors: string[]
+  /** 저장은 했지만 같이 알려 줄 일. 예: 받아 오지 못한 사이트 */
+  notes?: string[]
 }
 
 export default function ImportOutcome({ outcome }: { outcome: Outcome }) {
-  const { added, updated, errors } = outcome
+  const { added, updated, errors, notes = [] } = outcome
   const saved = added + updated
 
   return (
@@ -20,6 +22,13 @@ export default function ImportOutcome({ outcome }: { outcome: Outcome }) {
             목록 보기
           </Link>
         </p>
+      )}
+      {notes.length > 0 && (
+        <ul className="list-disc rounded-md bg-stone-100 py-2 pr-3 pl-8 text-stone-700">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
       )}
       {errors.length > 0 && (
         <div className="rounded-md bg-red-50 px-3 py-2 text-red-800">
