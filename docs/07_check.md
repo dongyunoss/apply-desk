@@ -116,4 +116,11 @@
 
 ## 6. 보류 항목
 
-REQ-09 ~ REQ-12는 만들지 않았고 검증하지 않았다.
+아래 기능은 MVP에서 빼서 만들지 않았고 검증하지 않았다. 뺀 이유는 [04_requirements_mvp.md](04_requirements_mvp.md)에 있다.
+
+| 번호 | 기능 |
+| --- | --- |
+| [REQ-09](04_requirements_mvp.md#req-09) | 옛 한글(.hwp), PDF 양식 채우기 |
+| [REQ-10](04_requirements_mvp.md#req-10) | 글꼴·표 같은 모양 편집 |
+| [REQ-11](04_requirements_mvp.md#req-11) | 여러 양식을 한 번에 채우기 |
+| [REQ-12](04_requirements_mvp.md#req-12) | 공고별 지원 상태 관리 |
