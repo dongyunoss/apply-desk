@@ -19,8 +19,8 @@
 | <a id="task-04"></a>TASK-04 | 양식(docx, hwpx) 읽기, 고치기, 내려받기 | [REQ-02](04_requirements_mvp.md#req-02), [REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05) | 이동윤 / Claude Code | [TASK-01](#task-01) | 12/10 | 양식 채우기 화면 | 예시 양식을 고쳐 내려받고 다시 읽는다 | 완료 |
 | <a id="task-05"></a>TASK-05 | AI 자동입력 | [REQ-03](04_requirements_mvp.md#req-03), [REQ-07](04_requirements_mvp.md#req-07) | 이동윤 / Claude Code | [TASK-02](#task-02), [TASK-04](#task-04) | 12/10 | 자동입력 버튼 | 칸 이름이 다른 양식이 채워지는지, 무엇이 Claude로 가는지 본다 | 완료 |
 | <a id="task-06"></a>TASK-06 | 옛 Word 파일(.doc) 읽기 | [REQ-02](04_requirements_mvp.md#req-02) | 이동윤 / Claude Code | [TASK-04](#task-04) | 12/10 | doc → docx 변환 | doc를 올려 표가 맞게 나오는지 본다 | 완료 |
-| <a id="task-07"></a>TASK-07 | 구조 바꾸기: 양식 채우기를 메인으로, 공고는 찾기만 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-03](#task-03) ~ 06 | 12/10 | 세 화면 | 없앤 화면이 없고 남긴 기능이 되는지 본다 | 완료 |
-| <a id="task-08"></a>TASK-08 | 전에 올린 지원서 참고 | [REQ-03](04_requirements_mvp.md#req-03), [REQ-07](04_requirements_mvp.md#req-07) | 이동윤 / Claude Code | [TASK-05](#task-05) | 12/11 | 참고할 파일 고르는 칸 | 전에 올린 지원서의 내용이 채워지는지 본다 | 완료 |
+| <a id="task-07"></a>TASK-07 | 구조 바꾸기: 양식 채우기를 메인으로, 공고는 찾기만 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-03](#task-03), [TASK-05](#task-05), [TASK-06](#task-06) | 12/10 | 세 화면 | 없앤 화면이 없고 남긴 기능이 되는지 본다 | 완료 |
+| <a id="task-08"></a>TASK-08 | 전에 올린 지원서 참고 | [REQ-03](04_requirements_mvp.md#req-03), [REQ-07](04_requirements_mvp.md#req-07) | 이동윤 / Claude Code | [TASK-07](#task-07) | 12/11 | 참고할 파일 고르는 칸 | 전에 올린 지원서의 내용이 채워지는지 본다 | 완료 |
 | <a id="task-09"></a>TASK-09 | 자동입력을 AI 방식 하나로 통일 | [REQ-03](04_requirements_mvp.md#req-03), [REQ-07](04_requirements_mvp.md#req-07) | 이동윤 / Claude Code | [TASK-08](#task-08) | 12/11 | 자동입력 버튼 하나 | 키가 없으면 못 누르고, 있으면 AI가 채우는지 본다 | 완료 |
 | <a id="task-10"></a>TASK-10 | 문서 01 ~ 07, README | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-09](#task-09) | 12/10~11 | 문서 7개 | 문서 사이에서 요구사항 ID와 완료 기준 번호가 맞는지 대조한다 | 완료 |
 | <a id="task-11"></a>TASK-11 | 요구사항별 검증 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-09](#task-09) | 12/10~11 | 07_check.md | 완료 기준 번호마다 판정이 있다 | 완료 |
@@ -28,24 +28,46 @@
 
 ## 3. 작업 순서
 
+화살표는 "앞 작업이 끝나야 뒤 작업을 시작한다"는 뜻이다. 작업 목록의 선행 칸과 같다.
+
 ```mermaid
-flowchart LR
-    T1[01 뼈대] --> T2[02 내 정보]
-    T1 --> T3[03 공고 찾기]
-    T1 --> T4[04 양식 읽기·고치기·내려받기]
-    T2 --> T5[05 AI 자동입력]
+flowchart TD
+    subgraph D1["12/07 ~ 09 바탕"]
+        T1["TASK-01 뼈대·저장소·배포"]
+        T2["TASK-02 내 정보 저장"]
+        T3["TASK-03 공고 찾기"]
+    end
+    subgraph D2["12/10 핵심 기능"]
+        T4["TASK-04 양식 읽기·고치기·내려받기"]
+        T5["TASK-05 AI 자동입력"]
+        T6["TASK-06 doc 읽기"]
+        T7["TASK-07 구조 바꾸기"]
+    end
+    subgraph D3["12/11 마무리"]
+        T8["TASK-08 전에 올린 지원서 참고"]
+        T9["TASK-09 자동입력을 AI로 통일"]
+        T10["TASK-10 문서"]
+        T11["TASK-11 검증"]
+        T12["TASK-12 영상·제출"]
+    end
+    T1 --> T2
+    T1 --> T3
+    T1 --> T4
+    T2 --> T5
     T4 --> T5
-    T4 --> T6[06 doc 읽기]
-    T3 --> T7[07 구조 바꾸기]
+    T4 --> T6
+    T3 --> T7
     T5 --> T7
     T6 --> T7
-    T7 --> T8[08 지원서 참고]
-    T8 --> T9[09 AI로 통일]
-    T9 --> T10[10 문서]
-    T9 --> T11[11 검증]
-    T10 --> T12[12 영상·제출]
+    T7 --> T8
+    T8 --> T9
+    T9 --> T10
+    T9 --> T11
+    T10 --> T12
     T11 --> T12
 ```
+
+한 줄로 보면: 뼈대(01) → 내 정보(02)·공고 찾기(03)·양식(04) → 자동입력(05)·doc(06) → 구조 바꾸기(07) → 지원서 참고(08) → AI로 통일(09) → 문서(10)·검증(11) → 제출(12).
 
 ## 4. 마일스톤
 
