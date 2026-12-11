@@ -26,7 +26,7 @@
 | <a id="task-09"></a>TASK-09 | 자동입력을 AI 방식 하나로 통일 | [REQ-03](04_requirements_mvp.md#req-03), [REQ-07](04_requirements_mvp.md#req-07) | 이동윤 / Claude Code | [TASK-08](#task-08) | 12/11 | 자동입력 버튼 하나 | 키가 없으면 못 누르고, 있으면 AI가 채우는지 본다 | 완료 |
 | <a id="task-10"></a>TASK-10 | 문서 01 ~ 07, README | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-09](#task-09) | 12/10~11 | 문서 7개 | 문서 사이에서 요구사항 ID와 완료 기준 번호가 맞는지 대조한다 | 완료 |
 | <a id="task-11"></a>TASK-11 | 요구사항별 검증 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 / Claude Code | [TASK-09](#task-09) | 12/10~11 | 07_check.md | 완료 기준 번호마다 판정이 있다 | 완료 |
-| <a id="task-12"></a>TASK-12 | 시연 영상, 제출 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 | [TASK-10](#task-10), [TASK-11](#task-11) | 12/11 | 영상, 제출 | 과제 안내문의 제출 전 점검표를 확인한다 | 남음 |
+| <a id="task-12"></a>TASK-12 | 시연 영상, 제출 | [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08) | 이동윤 | [TASK-10](#task-10), [TASK-11](#task-11) | 12/11 | 영상, 제출 | 과제 안내문의 제출 전 점검표를 확인한다 | 완료 |
 
 ## 3. 작업 순서
 
@@ -79,7 +79,7 @@ flowchart TD
 | M2 | 12/10 | 핵심 흐름 완성 | [TASK-04](#task-04), [TASK-05](#task-05) 완료 | 달성 |
 | M3 | 12/10 | 범위 확정 | [TASK-07](#task-07) 완료 | 달성 |
 | M4 | 12/11 | 기능 확정, 문서와 검증 | [TASK-08](#task-08) ~ [TASK-11](#task-11) 완료 | 달성 |
-| M5 | 12/11 | 제출 | [TASK-12](#task-12) | 남음 |
+| M5 | 12/11 | 제출 | [TASK-12](#task-12) | 완료 |
 
 ## 5. 주요 위험과 대응
 
