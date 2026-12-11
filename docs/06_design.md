@@ -1,6 +1,6 @@
 # 06. 설계: apply-desk
 
-[04_requirements_mvp.md](04_requirements_mvp.md)의 REQ-01 ~ REQ-08을 화면과 동작으로 옮겼다.
+[04_requirements_mvp.md](04_requirements_mvp.md)의 [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08)을 화면과 동작으로 옮겼다.
 
 ## 1. 화면 구성
 
@@ -10,12 +10,12 @@
 
 | 화면 | 주소 | 요구사항 |
 | --- | --- | --- |
-| 양식 채우기 — 목록 | `#/` | REQ-02, REQ-06 |
-| 양식 채우기 — 편집 | `#/?id=번호` | REQ-03, REQ-04, REQ-05, REQ-07 |
-| 내 정보 | `#/profile` | REQ-01 |
-| 공고 찾기 | `#/postings` | REQ-08 |
+| 양식 채우기 — 목록 | `#/` | [REQ-02](04_requirements_mvp.md#req-02), [REQ-06](04_requirements_mvp.md#req-06) |
+| 양식 채우기 — 편집 | `#/?id=번호` | [REQ-03](04_requirements_mvp.md#req-03), [REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05), [REQ-07](04_requirements_mvp.md#req-07) |
+| 내 정보 | `#/profile` | [REQ-01](04_requirements_mvp.md#req-01) |
+| 공고 찾기 | `#/postings` | [REQ-08](04_requirements_mvp.md#req-08) |
 
-### 양식 채우기 — 목록 (REQ-02, REQ-06)
+### 양식 채우기 — 목록 ([REQ-02](04_requirements_mvp.md#req-02), [REQ-06](04_requirements_mvp.md#req-06))
 
 **구상 화면**
 
@@ -36,7 +36,7 @@
 
 파일을 고르거나 끌어다 놓으면 편집 화면으로 넘어간다.
 
-### 양식 채우기 — 편집 (REQ-03, REQ-04, REQ-05, REQ-07)
+### 양식 채우기 — 편집 ([REQ-03](04_requirements_mvp.md#req-03), [REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05), [REQ-07](04_requirements_mvp.md#req-07))
 
 **구상 화면**
 
@@ -65,7 +65,7 @@
 
 화면에는 문단, 표, 굵은 글씨, 정렬만 보인다. 글꼴과 그림은 보이지 않지만 내려받은 파일에는 있다.
 
-### 내 정보 (REQ-01)
+### 내 정보 ([REQ-01](04_requirements_mvp.md#req-01))
 
 **구상 화면**
 
@@ -80,7 +80,7 @@
 ![내 정보 화면](media/screen-profile.png)
 
 
-### 공고 찾기 (REQ-08)
+### 공고 찾기 ([REQ-08](04_requirements_mvp.md#req-08))
 
 **구상 화면**
 
@@ -132,7 +132,7 @@ flowchart TD
 
 ## 4. 동작 규칙
 
-### 자동입력 (REQ-03)
+### 자동입력 ([REQ-03](04_requirements_mvp.md#req-03))
 
 채우는 방식은 하나다. AI(Claude)가 채운다.
 
@@ -144,7 +144,7 @@ flowchart TD
 
 **전에 올린 지원서 참고**: 올려 둔 다른 양식이 체크된 채로 나온다. AI가 고른 파일도 읽고 채운다. 체크를 풀면 읽지 않는다.
 
-### AI가 채우는 방식 (REQ-07)
+### AI가 채우는 방식 ([REQ-07](04_requirements_mvp.md#req-07))
 
 | | Claude api 이용하여 자동 채우기 | 껐을 때 |
 | --- | --- | --- |
@@ -155,18 +155,18 @@ flowchart TD
 - 자료에 없는 것은 비워 두도록, 주민등록번호·계좌번호·비밀번호는 적지 않도록 지시한다.
 - 모델은 `claude-opus-5-5`다. 모델은 향후 속도나 토큰 사용량에 따라 바꿀 수도 있을 것이다. 파일 자체는 보내지 않는다.
 
-### 고치기와 내려받기 (REQ-04, REQ-05)
+### 고치기와 내려받기 ([REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05))
 
 - 칸이나 문단을 누르면 그 자리에서 고친다. 바로 저장한다.
 - 그림이나 링크가 든 문단은 고치지 못하게 회색으로 보여 준다.
 - 내려받을 때는 본문에서 고친 문단의 글만 바꾼다. 나머지는 원래 바이트 그대로 옮긴다.
 - "처음 상태로"는 확인을 받고 고친 내용을 모두 지운다.
 
-### 옛 Word 파일 (REQ-02)
+### 옛 Word 파일 ([REQ-02](04_requirements_mvp.md#req-02))
 
 doc는 브라우저 안에서 docx로 바꾼다. 글, 문단, 표의 짜임은 옮긴다. 그림, 글꼴, 선 모양은 옮기지 못한다.
 
-### 공고 찾기 (REQ-08)
+### 공고 찾기 ([REQ-08](04_requirements_mvp.md#req-08))
 
 - 사람인, 잡코리아, 링커리어의 검색 페이지를 중계 서비스(`r.jina.ai`)로 받아, 제목에 "인턴"이 있는 공고를 사이트마다 5개까지 고른다.
 - 세 사이트를 모두 못 받으면 앱에 든 공고에서 고르고 알려 준다.
@@ -185,7 +185,7 @@ doc는 브라우저 안에서 docx로 바꾼다. 글, 문단, 표의 짜임은 �
 | 공고를 모으지 못했다 | 받지 못한 사이트를 알린다 |
 | 없는 주소 | "없는 화면"과 양식 채우기로 가는 링크 |
 
-## 6. 저장 위치 (REQ-06)
+## 6. 저장 위치 ([REQ-06](04_requirements_mvp.md#req-06))
 
 모두 이 브라우저의 IndexedDB에 저장한다. 서버는 없다.
 
