@@ -11,7 +11,7 @@
 | 화면 | 주소 | 요구사항 |
 | --- | --- | --- |
 | 양식 채우기 — 목록 | https://dongyunoss.github.io/apply-desk/#/ | [REQ-02](04_requirements_mvp.md#req-02), [REQ-06](04_requirements_mvp.md#req-06) |
-| 양식 채우기 — 편집 | `https://dongyunoss.github.io/apply-desk/#/?id=번호` (번호는 올린 양식마다 앱이 붙인다) | [REQ-03](04_requirements_mvp.md#req-03), [REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05), [REQ-07](04_requirements_mvp.md#req-07) |
+| 양식 채우기 — 편집 | `https://dongyunoss.github.io/apply-desk/#/?id=번호` (번호는 올린 양식마다 앱이 임의로 붙인다) | [REQ-03](04_requirements_mvp.md#req-03), [REQ-04](04_requirements_mvp.md#req-04), [REQ-05](04_requirements_mvp.md#req-05), [REQ-07](04_requirements_mvp.md#req-07) |
 | 내 정보 | https://dongyunoss.github.io/apply-desk/#/profile | [REQ-01](04_requirements_mvp.md#req-01) |
 | 공고 찾기 | https://dongyunoss.github.io/apply-desk/#/postings | [REQ-08](04_requirements_mvp.md#req-08) |
 
