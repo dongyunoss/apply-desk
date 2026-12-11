@@ -1,5 +1,7 @@
 # 05. 실행 계획: apply-desk
 
+> **진행 방식: 하이브리드.** 문서와 단계는 예측형(워터폴) 순서(헌장 → 사용자 → 요구사항 → 계획 → 설계 → 검증)로 구성했다. 실제 개발은 만들고, 써 보고, 고치는 반복·점증 방식으로 했다. 중간에 바뀐 범위는 [01_charter.md](01_charter.md) 8절에 기록했다.
+
 [04_requirements_mvp.md](04_requirements_mvp.md)에서 확정한 [REQ-01](04_requirements_mvp.md#req-01) ~ [REQ-08](04_requirements_mvp.md#req-08)만 계획에 넣었다. 보류한 [REQ-09](04_requirements_mvp.md#req-09) ~ [REQ-12](04_requirements_mvp.md#req-12)의 작업은 없다. 범위가 두 번 바뀌어([01_charter.md](01_charter.md) 8절) 실제로 한 날짜대로 적었다.
 
 ## 1. 역할
