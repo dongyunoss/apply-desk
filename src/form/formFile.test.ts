@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildAutofillEntries } from './profileEntries.ts'
-import { allParas, fillDoc, paraText } from './formDoc.ts'
+import { allParas, paraText, type DocBlock, type DocEdits } from './formDoc.ts'
 import { filledName, MAX_FORM_FILE_BYTES, openFormFile } from './formFile.ts'
-import type { ProfileItem } from '../profile/profile.ts'
 import { zipFiles } from './zip.ts'
 import { readZip, unpack } from './zipFile.ts'
 
@@ -13,14 +11,14 @@ const zip = (files: Record<string, string>) =>
   zipFiles(Object.entries(files).map(([name, text]) => ({ name, text })), new Date(2026, 11, 10))
 const bytesOf = (...bytes: number[]) => new Uint8Array(new ArrayBuffer(64)).map((_, at) => bytes[at] ?? 0)
 
-const profile: ProfileItem[] = [
-  { id: 'name', label: '성명', type: 'short', value: '홍길동' },
-  { id: 'phone', label: '연락처', type: 'short', value: '010-0000-0000' },
-  { id: 'email', label: '이메일', type: 'short', value: 'gildong@example.com' },
-  { id: 'school', label: '학교', type: 'short', value: '가상대학교' },
-  { id: 'major', label: '전공', type: 'short', value: '경영학과' },
-  { id: 'why', label: '지원 동기', type: 'long', value: '첫 줄입니다.\r\n둘째 줄 <b> & 끝' },
-]
+/** 빈 문단 여섯 곳에 적을 글. 줄바꿈과 XML에서 따로 적어야 하는 글자가 들어 있다. */
+const VALUES = ['홍길동', '010-0000-0000', 'gildong@example.com', '가상대학교', '경영학과', '첫 줄입니다.\r\n둘째 줄 <b> & 끝']
+
+/** 고칠 수 있는 빈 문단에 차례로 글을 적는다. */
+function write(blocks: DocBlock[]): DocEdits {
+  const blanks = allParas(blocks).filter((para) => para.editable && para.text.trim() === '')
+  return Object.fromEntries(VALUES.map((value, at) => [blanks[at].key, value]))
+}
 
 describe.each(['sample-form.docx', 'sample-form.hwpx'])('openFormFile: %s', (name) => {
   it('예시 양식을 읽어 문단과 표로 보여 준다', async () => {
@@ -33,10 +31,10 @@ describe.each(['sample-form.docx', 'sample-form.hwpx'])('openFormFile: %s', (nam
     expect(allParas(file.blocks).every((para) => para.editable)).toBe(true)
   })
 
-  it('내 정보를 채워 저장하면, 다시 읽었을 때 채운 글이 제자리에 있다', async () => {
+  it('빈 칸에 글을 적어 저장하면, 다시 읽었을 때 적은 글이 제자리에 있다', async () => {
     const file = await openFormFile(name, sample(name))
-    const { edits, filled } = fillDoc(file.blocks, buildAutofillEntries(profile), {})
-    expect(filled.map((one) => one.label)).toEqual(['성명', '연락처', '이메일', '학교', '전공', '지원 동기'])
+    const edits = write(file.blocks)
+    expect(Object.keys(edits)).toHaveLength(6)
 
     const again = await openFormFile(name, await file.save(edits))
     const before = allParas(file.blocks)
@@ -45,13 +43,11 @@ describe.each(['sample-form.docx', 'sample-form.hwpx'])('openFormFile: %s', (nam
     // 줄바꿈은 \n 하나로 맞춰 적힌다.
     expect(after.map((para) => para.text)).toEqual(before.map((para) => paraText(para, edits).replace(/\r\n/g, '\n')))
     expect(after.find((para) => para.text.startsWith('첫 줄입니다.'))?.text).toBe('첫 줄입니다.\n둘째 줄 <b> & 끝')
-    // 채운 칸은 다시 올려도 빈 칸이 아니어서 또 채우지 않는다.
-    expect(fillDoc(again.blocks, buildAutofillEntries(profile), {}).filled).toEqual([])
   })
 
   it('본문이 든 파일 하나만 바뀌고, 다른 파일은 압축된 바이트까지 그대로다', async () => {
     const file = await openFormFile(name, sample(name))
-    const { edits } = fillDoc(file.blocks, buildAutofillEntries(profile), {})
+    const edits = write(file.blocks)
     const before = readZip(sample(name))
     const after = readZip(await file.save(edits))
     const main = name.endsWith('docx') ? 'word/document.xml' : 'Contents/section0.xml'

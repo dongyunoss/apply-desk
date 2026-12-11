@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProfileItem } from '../profile/profile.ts'
-import { agentItems, buildAutofillEntries } from './profileEntries.ts'
+import { agentItems } from './profileEntries.ts'
 
 const item = (label: string, value: string, type: ProfileItem['type'] = 'short'): ProfileItem => ({
   id: label,
@@ -64,26 +64,5 @@ describe('agentItems', () => {
     const { items, values } = agentItems([item('주소', '가상시'), item(' 주소 ', '다른시')])
     expect(items).toEqual([{ name: '주소', kind: 'text' }])
     expect(values).toEqual({ 주소: '가상시' })
-  })
-})
-
-
-describe('buildAutofillEntries', () => {
-  const saved: ProfileItem[] = [
-    { id: 'name', label: ' 성명 ', type: 'short', value: '김가상' },
-    { id: 'phone', label: '연락처', type: 'short', value: '   ' },
-    { id: 'x', label: '', type: 'short', value: '이름 없는 항목' },
-    { id: 'a', label: '지원 동기', type: 'long', value: '따옴표 " 와\n줄바꿈' },
-  ]
-
-  it('이름과 내용이 모두 있는 항목만 담는다', () => {
-    expect(buildAutofillEntries(saved).map((entry) => entry.label)).toEqual(['성명', '지원 동기'])
-  })
-
-  it('비슷한 말로 적힌 칸도 찾도록 같은 항목으로 보는 이름을 모두 담는다', () => {
-    expect(buildAutofillEntries(saved)).toEqual([
-      { label: '성명', names: ['성명', '이름'], value: '김가상' },
-      { label: '지원 동기', names: ['지원동기'], value: '따옴표 " 와\n줄바꿈' },
-    ])
   })
 })

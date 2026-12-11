@@ -103,8 +103,8 @@ function ProfileForm({ initial }: { initial: ProfileItem[] }) {
       <section className="rounded-lg border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">추가 항목</h2>
         <p className="mt-1 mb-4 text-sm text-stone-600">
-          지원동기, 자기소개처럼 입사지원서 양식에 자주 나오는 항목을 더해 둡니다. 양식의 칸 이름과
-          같으면 자동입력으로 채워집니다.
+          지원동기, 자기소개처럼 입사지원서 양식에 자주 나오는 항목을 더해 둡니다. 양식을 채울 때 AI가
+          이 내용을 읽고 알맞은 칸에 넣습니다.
         </p>
         <ul className="space-y-4">
           {customs.map((item) => (

@@ -5,12 +5,11 @@ import ApiKeyBox from '../components/ApiKeyBox.tsx'
 import { buttonClass } from '../components/buttonClass.ts'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { addFormFile, db, deleteFormFile, loadApiKey, loadFormFileBytes, loadProfile, saveFormEdits, type FormFileRecord } from '../db.ts'
-import { agentItems, buildAutofillEntries } from './profileEntries.ts'
-import { cellNames, fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from './formDoc.ts'
-import { applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, AI_LABEL, type DocOutline, type DocPick } from './formDocAi.ts'
+import { agentItems } from './profileEntries.ts'
+import { type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from './formDoc.ts'
+import { applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, type DocOutline, type DocPick } from './formDocAi.ts'
 import { convertOldWord, filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from './formFile.ts'
 import type { ProfileItem } from '../profile/profile.ts'
-import { referenceEntries, referenceNotice, type ReferenceSource } from './referenceFill.ts'
 import { FormFileError } from './zipFile.ts'
 import { FormFileAgentError, pickBlanks, writeBlanks } from './formFileAgent.ts'
 import { FORM_FILES_PATH, formFilePath, PROFILE_PATH } from '../paths.ts'
@@ -27,9 +26,9 @@ const problemOf = (error: unknown) =>
 
 /**
  * 이 앱의 메인 화면. 내려받아 적어 내는 입사지원서 양식(docx, hwpx, doc)을 올리면, 화면에서 보면서 고치고
- * 저장된 인적사항을 표의 빈 칸에 채운 뒤 다시 내려받는다.
+ * AI가 저장된 인적사항으로 빈 칸을 채운 뒤 다시 내려받는다.
  *
- * 올린 파일과 고친 내용은 이 브라우저(IndexedDB)에만 둔다. Claude API 키를 넣어 두고 AI로 채울 때만,
+ * 채우는 일은 Claude가 한다(사용자의 Claude API 키가 있어야 한다). 올린 파일과 고친 내용은 이 브라우저(IndexedDB)에만 둔다. AI로 채울 때만,
  * 양식의 글과 빈 칸의 자리가 Claude로 간다. “Claude 앱처럼 채우기”를 켜 두면 내 정보의 내용과 참고 파일의 글도 간다.
  */
 export default function FormFilePage() {
@@ -44,7 +43,7 @@ export default function FormFilePage() {
     return (
       <Page
         title="입사지원서 양식 채우기"
-        description="칸을 눌러 직접 고치거나, 자동입력으로 저장된 인적사항을 표의 빈 칸에 채운 뒤 내려받습니다."
+        description="자동입력을 누르면 AI가 양식을 읽고 빈 칸을 채웁니다. 칸을 눌러 직접 고친 뒤 내려받습니다."
         action={
           <Link to={FORM_FILES_PATH} className={buttonClass.secondary}>
             다른 파일
@@ -69,7 +68,7 @@ export default function FormFilePage() {
   return (
     <Page
       title="입사지원서 양식 채우기"
-      description="내려받아 적어 내는 입사지원서 양식(docx, hwpx, doc)을 올리면, 내 정보로 빈 칸을 자동으로 채워 다시 내려받을 수 있습니다."
+      description="내려받아 적어 내는 입사지원서 양식(docx, hwpx, doc)을 올리면, AI가 내 정보로 빈 칸을 채워 다시 내려받을 수 있습니다. Claude API 키가 필요합니다."
     >
       <div className="space-y-6">
         {!data.profile.some((item) => item.value.trim() !== '') && (
@@ -80,15 +79,15 @@ export default function FormFilePage() {
             </Link>
           </p>
         )}
-        <Upload profile={data.profile} />
+        <Upload />
         <FileList files={data.files} />
       </div>
     </Page>
   )
 }
 
-/** 양식 파일을 올리는 칸. 올리면 바로 내 정보를 채우고 편집 화면으로 넘어간다. */
-function Upload({ profile }: { profile: ProfileItem[] }) {
+/** 양식 파일을 올리는 칸. 올리면 편집 화면으로 넘어간다. 채우는 것은 편집 화면에서 AI가 한다. */
+function Upload() {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [over, setOver] = useState(false)
@@ -99,9 +98,8 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
     const converted = convertOldWord(given, uploaded)
     const { name, bytes } = converted ?? { name: given, bytes: uploaded }
     const file = await openFormFile(name, bytes)
-    const { edits, filled } = fillDoc(file.blocks, buildAutofillEntries(profile), {})
     const id = await addFormFile(
-      { name, kind: file.kind, size: bytes.length, edits, filled, ...(converted === null ? {} : { convertedFrom: 'doc' as const }) },
+      { name, kind: file.kind, size: bytes.length, edits: {}, filled: [], ...(converted === null ? {} : { convertedFrom: 'doc' as const }) },
       bytes,
     )
     await navigate(formFilePath(id), { state: { uploaded: true } })
@@ -175,7 +173,7 @@ function Upload({ profile }: { profile: ProfileItem[] }) {
       )}
       <p className="mt-4 text-xs text-stone-500">
         옛 한글 파일(.hwp)은 한글에서 <b>파일 &gt; 다른 이름으로 저장하기</b>로 형식을 HWPX로 바꿔 저장한 뒤 올려 주세요. PDF와 엑셀
-        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. Claude API 키를 넣어 두고 AI로 채울 때만 양식의 글이 Claude로 가고, “Claude 앱처럼 채우기”를 켜 두면 내 정보의 내용과 참고 파일의 글도 갑니다.
+        파일은 채우지 못합니다. 올린 파일은 이 브라우저에만 저장합니다. AI로 채울 때 양식의 글이 Claude로 가고, “Claude 앱처럼 채우기”를 켜 두면 내 정보의 내용과 참고 파일의 글도 갑니다.
       </p>
       <p className="mt-3 text-sm text-stone-600">
         양식이 없으면 예시로 써 볼 수 있습니다:{' '}
@@ -252,8 +250,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const [problem, setProblem] = useState<string | null>(null)
   const [initial] = useState<Filling>(() => ({ edits: record.edits, filled: record.filled }))
   const [filling, setFilling] = useState(initial)
-  // 방금 올린 파일이면 올리면서 채운 결과를 알린다.
-  const [notice, setNotice] = useState(() => (arrived?.uploaded === true ? fillDocNotice(record.filled) : null))
+  const [notice, setNotice] = useState<{ done: boolean; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   // 아직 읽지 못했으면 undefined, 키가 없으면 빈 글
   const apiKey = useLiveQuery(async () => (await loadApiKey()) ?? '')
@@ -305,15 +302,18 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const saved = profile.filter((item) => item.value.trim() !== '')
   // 참고하기로 한 다른 파일. 내 정보가 비어 있어도 이것이 있으면 자동입력을 누를 수 있다.
   const chosen = (others ?? []).filter((one) => !skipped.includes(one.id))
+  // 채울 자료가 있는지. “Claude 앱처럼 채우기”는 참고 파일만 있어도 채울 수 있다.
+  const hasSource = saved.length > 0 || (smart && chosen.length > 0)
   const blocked =
     file === null
       ? '양식을 읽고 나면 누를 수 있습니다.'
-      : saved.length === 0 && chosen.length === 0
+      : !apiKey
+      ? '아래 AI로 채우기에 Claude API 키를 넣으면 누를 수 있습니다.'
+      : !hasSource
       ? '내 정보에 내용을 적거나, 전에 쓴 지원서를 올려 두면 누를 수 있습니다.'
       : aiBusy
       ? 'AI가 양식을 읽는 중입니다. 끝나면 누를 수 있습니다.'
       : null
-  const aiBlocked = blocked ?? (saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : null)
 
   const { items, values } = useMemo(() => agentItems(profile), [profile])
   const cellsOf = (one: Plan, edits: DocEdits) =>
@@ -325,8 +325,8 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   )
 
   /** 참고하기로 한 파일들을 읽는다. 최근에 올린 것이 먼저다. 읽지 못한 파일은 뺀다. */
-  const openReferences = async (): Promise<ReferenceSource[]> => {
-    const sources: ReferenceSource[] = []
+  const openReferences = async () => {
+    const sources: Array<{ name: string; blocks: DocBlock[]; edits: DocEdits }> = []
     for (const other of [...chosen].reverse()) {
       try {
         const bytes = await loadFormFileBytes(other.id)
@@ -353,7 +353,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
    * 판별한 것을 돌려준다. 하지 못했으면 까닭을 알리고 null을 돌려준다.
    */
   const analyze = async (quiet = false): Promise<Plan | null> => {
-    if (file === null || !apiKey || aiBusy || saved.length === 0) return null
+    if (file === null || !apiKey || aiBusy || !hasSource) return null
     setAiBusy(true)
     if (!quiet) setNotice({ done: true, text: 'AI가 양식 전체를 읽고 채울 수 있는 자리를 찾는 중입니다. 양식이 길면 1분쯤 걸릴 수 있습니다…' })
     try {
@@ -389,60 +389,34 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   }
 
   /**
-   * 자동입력. 이름이 같은 칸을 채우고, Claude API 키가 있으면 AI가 판별해 둔 칸도 채운다.
-   * 아직 판별하지 않았으면 먼저 판별한다. 내용을 넣는 일은 이 브라우저 안에서 한다.
+   * 자동입력. Claude가 양식을 읽고 판별해 둔 칸을 채운다. 아직 판별하지 않았으면 먼저 판별한다.
+   * 내용을 넣는 일은 이 브라우저 안에서 한다.
    */
   const autofill = async () => {
-    if (file === null) return
-    // 앞서 채운 칸이 그대로 차 있는 항목은 다시 채우지 않는다. 같은 이름의 다른 칸에 또 들어가지 않게 하려는 것이다.
-    const standing = filling.filled.filter((one) => (filling.edits[one.key] ?? '').trim() !== '')
-    const entries = buildAutofillEntries(profile).filter((entry) => !standing.some((one) => one.label === entry.label))
-    const mine = fillDoc(file.blocks, entries, filling.edits)
-    // 전에 올린 지원서에서 이름이 같은 칸의 내용을 가져온다. 내 정보에 있는 항목은 내 정보가 먼저다.
-    const taken = [...buildAutofillEntries(profile).flatMap((entry) => entry.names), ...standing.flatMap((one) => cellNames(one.label))]
-    // AI로 채우려면 내 정보가 있어야 한다.
-    const useAi = Boolean(apiKey) && saved.length > 0
-    // “Claude 앱처럼 채우기”로 채울 때는 Claude가 참고 파일을 직접 읽고 양식에 맞춰 쓰므로, 여기서 먼저 옮겨 적지 않는다.
-    const borrowed = useAi && smart ? [] : referenceEntries(await openReferences(), file.blocks, taken)
-    const plain = fillDoc(file.blocks, borrowed, mine.edits)
-    plain.filled = [...mine.filled, ...plain.filled]
-    let edits = plain.edits
-    let filled = [...standing, ...plain.filled]
-    let added = plain.filled
-    let more = referenceNotice(plain.filled, borrowed)
-    if (useAi) {
-      setFilling({ edits, filled })
-      latest.current = { edits, filled }
-      const ready = plan ?? (await analyze(true))
-      if (ready === null) return
-      const ai = ready.smart
-        ? applyTexts(ready.outline, ready.picks, latest.current.edits)
-        : applyPicks(ready.outline, ready.picks, values, latest.current.edits)
-      edits = ai.edits
-      filled = [...latest.current.filled, ...ai.filled]
-      added = [...plain.filled, ...ai.filled]
-      more += moreOf(ready.missing)
-    }
-    setFilling({ edits, filled })
-    const labels = [...new Set(added.map((one) => one.label))]
-    const written = added.filter((one) => one.label === AI_LABEL).length
+    if (file === null || !apiKey) return
+    const ready = plan ?? (await analyze(true))
+    if (ready === null) return
+    const before = latest.current
+    const ai = ready.smart
+      ? applyTexts(ready.outline, ready.picks, before.edits)
+      : applyPicks(ready.outline, ready.picks, values, before.edits)
+    // 앞서 채운 칸이 그대로 차 있으면 채운 표시를 남긴다.
+    const standing = before.filled.filter((one) => (before.edits[one.key] ?? '').trim() !== '')
+    setFilling({ edits: ai.edits, filled: [...standing, ...ai.filled] })
+    const more = moreOf(ready.missing)
+    const count = new Set(ai.filled.map((one) => one.key)).size
     setNotice(
-      written > 0
-        ? {
-            done: true,
-            text: `AI가 양식의 ${new Set(added.map((one) => one.key)).size}곳을 채웠습니다. 초록색으로 표시한 칸입니다. AI가 쓴 글이니 틀린 곳이 없는지 꼭 확인하고 고친 뒤 내려받으세요.${more}`,
-          }
-        : labels.length === 0
-        ? { done: false, text: (standing.length > 0 ? '더 채울 칸을 찾지 못했습니다. 남은 칸은 눌러서 직접 적을 수 있습니다.' : fillDocNotice([]).text) + more }
+      count === 0
+        ? { done: false, text: (standing.length > 0 ? '더 채울 칸을 찾지 못했습니다.' : 'AI가 채울 수 있는 칸을 찾지 못했습니다.') + ' 남은 칸은 눌러서 직접 적을 수 있습니다.' + more }
         : {
             done: true,
-            text: `양식에 ${labels.join(', ')} 항목을 채웠습니다. 초록색으로 표시한 칸입니다. ${apiKey ? '틀린 칸이 있을 수 있으니 ' : ''}내용을 확인하고 고친 뒤 내려받으세요.${more}`,
+            text: `AI가 양식의 ${count}곳을 채웠습니다. 초록색으로 표시한 칸입니다. AI가 쓴 글이니 틀린 곳이 없는지 꼭 확인하고 고친 뒤 내려받으세요.${more}`,
           },
     )
   }
 
   // 방금 올린 파일이고 키가 있으면, AI가 한 번 읽고 채울 수 있는 칸을 표시해 둔다. 채우는 것은 자동입력을 누를 때다.
-  const canAuto = arrived?.uploaded === true && file !== null && Boolean(apiKey) && saved.length > 0
+  const canAuto = arrived?.uploaded === true && file !== null && Boolean(apiKey) && hasSource
   useEffect(() => {
     if (!canAuto || autoStarted.current) return
     autoStarted.current = true
@@ -516,21 +490,21 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         onAutofill={() => void autofill()}
       >
         <p className="mt-3 text-xs text-stone-500">
-          표에서 이름이 내 정보 항목과 같은 칸(성명, 연락처, E-mail 등)의 오른쪽이나 바로 아래 빈 칸에 채웁니다. 내 정보에 없는 항목은
-          전에 올린 지원서에서 가져옵니다. 이미 글이 있는 칸은 건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
+          자동입력을 누르면 AI(Claude)가 양식 전체를 읽고, 내 정보와 전에 올린 지원서로 빈 칸을 채웁니다. Claude API 키가 있어야
+          합니다. 이미 글이 있는 칸은 건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
         </p>
         <div id="references" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">전에 올린 지원서 참고</h3>
           {(others ?? []).length === 0 ? (
             <p className="mt-1 text-xs text-stone-500">
-              전에 작성한 지원서나 이력서(docx, hwpx, doc)를 양식 채우기에 먼저 올려 두면, 자동입력을 누를 때 그 파일의 표에서 이름이
-              같은 칸의 내용을 가져와 이 양식의 빈 칸에 채웁니다.
+              전에 작성한 지원서나 이력서(docx, hwpx, doc)를 양식 채우기에 먼저 올려 두면, 자동입력을 누를 때 AI가 그 파일도 읽고
+              이 양식을 채웁니다.
             </p>
           ) : (
             <>
               <p className="mt-1 text-xs text-stone-500">
-                자동입력을 누르면, 고른 파일의 표에서 이름이 같은 칸(주소, 지원동기 등)에 적혀 있던 내용을 가져와 이 양식의 빈 칸에
-                채웁니다. 내 정보에 있는 항목은 내 정보로 채웁니다. 이 일은 이 브라우저 안에서만 합니다. 아래의 “Claude 앱처럼 채우기”를 켜 두었으면 Claude가 이 파일들을 읽고 대신 채웁니다.
+                자동입력을 누르면 AI가 고른 파일도 읽고, 거기 적힌 내용(주소, 학력, 지원동기 등)으로 이 양식을 채웁니다. 아래의
+                “Claude 앱처럼 채우기”가 켜져 있어야 하고, 고른 파일의 글이 Claude로 갑니다.
               </p>
               {(others ?? []).map((other) => (
                 <label key={other.id} className="mt-1 flex items-start gap-2 text-xs text-stone-700">
@@ -553,8 +527,8 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">AI로 채우기</h3>
           <p className="mt-1 text-xs text-stone-500">
-            Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 파일 전체를 처음부터 끝까지 읽고 채울 자리와 들어갈 글을 정해 파란
-            점선으로 표시합니다. 위의 자동입력을 누르면 그대로 채워집니다.
+            자동입력은 AI로 채웁니다. Claude API 키를 넣어 두면, 양식을 올릴 때 Claude가 파일 전체를 읽고 채울 자리와 들어갈 글을
+            정해 파란 점선으로 표시합니다. 위의 자동입력을 누르면 그대로 채워집니다.
           </p>
           {apiKey ? (
             <div className="mt-3 rounded-md border border-stone-200 p-3 text-xs">
@@ -584,7 +558,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
               id="ai-fill"
               type="button"
               onClick={() => void analyze()}
-              disabled={aiBlocked !== null || aiBusy}
+              disabled={blocked !== null || aiBusy}
               className={`mt-3 w-full ${buttonClass.secondary}`}
             >
               {aiBusy ? 'AI가 양식을 읽는 중…' : plan === null ? '채울 칸 판별하기' : '채울 칸 다시 판별하기'}
