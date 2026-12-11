@@ -10,7 +10,7 @@
 
 ![apply-desk 시연](docs/media/demo.gif)
 
-영상: [docs/media/demo.mp4](docs/media/demo.mp4) (75초, 소리 없음, 가상의 인적사항). **자동입력을 AI 방식으로 통일하기 전에 찍은 영상입니다.** 영상에서는 키 없이 채워지지만 지금은 Claude API 키를 넣어야 채워집니다.
+영상: [docs/media/demo.mp4](docs/media/demo.mp4) (41초, 소리 없음, 가상의 인적사항). 배포된 실행 주소에서 찍었다. 영상 속 AI 응답은 미리 정해 둔 답이고, 실제로 쓸 때는 Claude API 키를 넣어야 채워진다.
 
 ## 쓰는 법
 
