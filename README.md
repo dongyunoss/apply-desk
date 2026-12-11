@@ -59,6 +59,17 @@ API 키 없이 됩니다.
 - 틀린 칸에 채우느니 비워 둡니다. 이미 글이 있는 칸, 이름이 일부만 겹치는 칸(보호자 성명), 사진 칸처럼 길게 놓인 옆 칸에는 채우지 않습니다.
 - 표 밖에 `성명: ____`처럼 적는 자리는 채우지 않습니다. 눌러서 직접 적거나 아래의 AI로 채우기를 씁니다.
 
+### 전에 올린 지원서 참고
+
+전에 작성한 지원서나 이력서를 양식 채우기에 올려 두면, 새 양식에서 **자동입력**을 누를 때 그 파일도 참고합니다. API 키는 필요 없고, 이 브라우저 안에서만 합니다.
+
+- 전에 올린 파일의 표에서 "항목 이름 칸 → 그 옆(또는 바로 아래)에 적힌 내용"을 뽑아, 새 양식에서 이름이 같은 칸의 빈 자리에 채웁니다. 파일에 원래 적혀 있던 내용과 이 앱에서 채운 내용을 모두 봅니다.
+- 내 정보에 있는 항목은 내 정보가 먼저입니다. 내 정보에 없는 항목(주소, 지원동기 등)만 전에 올린 파일에서 가져옵니다. 내 정보가 비어 있어도 참고할 파일이 있으면 자동입력을 누를 수 있습니다.
+- 편집 화면 오른쪽의 **전에 올린 지원서 참고**에서 참고할 파일을 고릅니다. 파일이 여럿이면 최근에 올린 것이 먼저입니다.
+- 채운 뒤 어느 파일에서 어떤 항목을 가져왔는지 알려 줍니다. 다른 회사에 낸 글이 그대로 들어가므로 꼭 읽어 보고 고쳐야 합니다.
+- 같은 이름이 한 파일에 서로 다른 내용으로 여러 번 나오면(학력의 기간, 경력의 기간) 가져오지 않습니다.
+- 아래의 "Claude 앱처럼 채우기"를 켜 두었으면 이 규칙 대신 Claude가 참고 파일을 읽고 채웁니다.
+
 ### AI로 채우기 (선택, 내 Claude API 키 필요)
 
 칸 이름이 내 정보 항목과 다른 양식(지원자명, H.P, 전자우편)은 위 규칙으로 채워지지 않습니다. 편집 화면 오른쪽의 **AI로 채우기**에 [Claude API 키](https://platform.claude.com/settings/keys)를 넣어 두면, Claude가 양식 전체를 읽고 채울 자리를 정해 파란 점선으로 표시합니다. **자동입력**을 눌러야 채워집니다.
@@ -138,7 +149,7 @@ Vite, React, TypeScript, Tailwind CSS로 만들었고, 브라우저 저장에 De
 
 | 위치 | 역할 |
 | --- | --- |
-| [`src/form`](src/form) | **메인: 양식 채우기.** 화면([`FormFilePage.tsx`](src/form/FormFilePage.tsx)), 파일 읽기([`formFile.ts`](src/form/formFile.ts)), docx·hwpx 읽고 쓰기([`docxForm.ts`](src/form/docxForm.ts), [`hwpxForm.ts`](src/form/hwpxForm.ts), [`xml.ts`](src/form/xml.ts), [`zipFile.ts`](src/form/zipFile.ts)), doc를 docx로 바꾸기([`docBinary.ts`](src/form/docBinary.ts)), 자동입력 규칙([`formDoc.ts`](src/form/formDoc.ts)), AI로 채우기([`formDocAi.ts`](src/form/formDocAi.ts), [`formFileAgent.ts`](src/form/formFileAgent.ts)) |
+| [`src/form`](src/form) | **메인: 양식 채우기.** 화면([`FormFilePage.tsx`](src/form/FormFilePage.tsx)), 파일 읽기([`formFile.ts`](src/form/formFile.ts)), docx·hwpx 읽고 쓰기([`docxForm.ts`](src/form/docxForm.ts), [`hwpxForm.ts`](src/form/hwpxForm.ts), [`xml.ts`](src/form/xml.ts), [`zipFile.ts`](src/form/zipFile.ts)), doc를 docx로 바꾸기([`docBinary.ts`](src/form/docBinary.ts)), 자동입력 규칙([`formDoc.ts`](src/form/formDoc.ts)), 전에 올린 지원서 참고([`referenceFill.ts`](src/form/referenceFill.ts)), AI로 채우기([`formDocAi.ts`](src/form/formDocAi.ts), [`formFileAgent.ts`](src/form/formFileAgent.ts)) |
 | [`src/profile`](src/profile) | 내 정보. 화면([`ProfilePage.tsx`](src/profile/ProfilePage.tsx)), 항목 규칙([`profile.ts`](src/profile/profile.ts)), 항목 이름 맞추기([`labels.ts`](src/profile/labels.ts)) |
 | [`src/postings`](src/postings) | **부가: 공고 찾기.** 화면([`PostingsPage.tsx`](src/postings/PostingsPage.tsx), [`PostingSearch.tsx`](src/postings/PostingSearch.tsx)), 공고 모으기([`liveCollect.ts`](src/postings/liveCollect.ts), [`liveListings.ts`](src/postings/liveListings.ts)), Claude로 찾기([`postingSearch.ts`](src/postings/postingSearch.ts)), 마감일 정렬([`deadline.ts`](src/postings/deadline.ts)) |
 | [`src/components`](src/components) | 여러 화면이 같이 쓰는 화면 틀, 버튼, API 키 칸 |

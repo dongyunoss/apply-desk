@@ -6,10 +6,11 @@ import { buttonClass } from '../components/buttonClass.ts'
 import Page, { EmptyState } from '../components/Page.tsx'
 import { addFormFile, db, deleteFormFile, loadApiKey, loadFormFileBytes, loadProfile, saveFormEdits, type FormFileRecord } from '../db.ts'
 import { agentItems, buildAutofillEntries } from './profileEntries.ts'
-import { fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from './formDoc.ts'
+import { cellNames, fillDoc, fillDocNotice, type DocBlock, type DocEdits, type DocPara, type DocTable, type FillResult } from './formDoc.ts'
 import { applyPicks, applyTexts, docText, outlineDoc, OutlineError, plannedCells, plannedTexts, AI_LABEL, type DocOutline, type DocPick } from './formDocAi.ts'
 import { convertOldWord, filledName, FORM_FILE_ACCEPT, formFileType, MAX_FORM_FILE_BYTES, openFormFile, type FormFile } from './formFile.ts'
 import type { ProfileItem } from '../profile/profile.ts'
+import { referenceEntries, referenceNotice, type ReferenceSource } from './referenceFill.ts'
 import { FormFileError } from './zipFile.ts'
 import { FormFileAgentError, pickBlanks, writeBlanks } from './formFileAgent.ts'
 import { FORM_FILES_PATH, formFilePath, PROFILE_PATH } from '../paths.ts'
@@ -302,7 +303,17 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   }
 
   const saved = profile.filter((item) => item.value.trim() !== '')
-  const blocked = file === null ? '양식을 읽고 나면 누를 수 있습니다.' : saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : aiBusy ? 'AI가 양식을 읽는 중입니다. 끝나면 누를 수 있습니다.' : null
+  // 참고하기로 한 다른 파일. 내 정보가 비어 있어도 이것이 있으면 자동입력을 누를 수 있다.
+  const chosen = (others ?? []).filter((one) => !skipped.includes(one.id))
+  const blocked =
+    file === null
+      ? '양식을 읽고 나면 누를 수 있습니다.'
+      : saved.length === 0 && chosen.length === 0
+      ? '내 정보에 내용을 적거나, 전에 쓴 지원서를 올려 두면 누를 수 있습니다.'
+      : aiBusy
+      ? 'AI가 양식을 읽는 중입니다. 끝나면 누를 수 있습니다.'
+      : null
+  const aiBlocked = blocked ?? (saved.length === 0 ? '내 정보에 내용을 적으면 누를 수 있습니다.' : null)
 
   const { items, values } = useMemo(() => agentItems(profile), [profile])
   const cellsOf = (one: Plan, edits: DocEdits) =>
@@ -313,21 +324,25 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     [plan, values, filling.edits],
   )
 
-  /** 참고 자료로 고른 파일들을 글로 읽는다. 읽지 못한 파일은 뺀다. */
-  const readReferences = async () => {
-    const references: Array<{ name: string; text: string }> = []
-    for (const other of (others ?? []).filter((one) => !skipped.includes(one.id))) {
+  /** 참고하기로 한 파일들을 읽는다. 최근에 올린 것이 먼저다. 읽지 못한 파일은 뺀다. */
+  const openReferences = async (): Promise<ReferenceSource[]> => {
+    const sources: ReferenceSource[] = []
+    for (const other of [...chosen].reverse()) {
       try {
         const bytes = await loadFormFileBytes(other.id)
         if (bytes === undefined) continue
-        const text = docText((await openFormFile(other.name, bytes)).blocks, other.edits)
-        if (text.trim() !== '') references.push({ name: other.name, text: text.slice(0, 80_000) })
+        sources.push({ name: other.name, blocks: (await openFormFile(other.name, bytes)).blocks, edits: other.edits })
       } catch {
         // 읽지 못하는 파일은 참고하지 않는다.
       }
     }
-    return references
+    return sources
   }
+  /** 참고하기로 한 파일들의 글. Claude에게 보여 줄 때 쓴다. */
+  const readReferences = async () =>
+    (await openReferences())
+      .map((source) => ({ name: source.name, text: docText(source.blocks, source.edits).slice(0, 80_000) }))
+      .filter((one) => one.text.trim() !== '')
   const moreOf = (missing: string[]) =>
     missing.length === 0 ? '' : ` 양식에는 있지만 내 정보에 없는 항목: ${missing.join(', ')}. 내 정보에 이 이름으로 적어 두면 다음에 채워집니다.`
   const problemText = (error: unknown) =>
@@ -338,7 +353,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
    * 판별한 것을 돌려준다. 하지 못했으면 까닭을 알리고 null을 돌려준다.
    */
   const analyze = async (quiet = false): Promise<Plan | null> => {
-    if (file === null || !apiKey || aiBusy) return null
+    if (file === null || !apiKey || aiBusy || saved.length === 0) return null
     setAiBusy(true)
     if (!quiet) setNotice({ done: true, text: 'AI가 양식 전체를 읽고 채울 수 있는 자리를 찾는 중입니다. 양식이 길면 1분쯤 걸릴 수 있습니다…' })
     try {
@@ -382,12 +397,20 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
     // 앞서 채운 칸이 그대로 차 있는 항목은 다시 채우지 않는다. 같은 이름의 다른 칸에 또 들어가지 않게 하려는 것이다.
     const standing = filling.filled.filter((one) => (filling.edits[one.key] ?? '').trim() !== '')
     const entries = buildAutofillEntries(profile).filter((entry) => !standing.some((one) => one.label === entry.label))
-    const plain = fillDoc(file.blocks, entries, filling.edits)
+    const mine = fillDoc(file.blocks, entries, filling.edits)
+    // 전에 올린 지원서에서 이름이 같은 칸의 내용을 가져온다. 내 정보에 있는 항목은 내 정보가 먼저다.
+    const taken = [...buildAutofillEntries(profile).flatMap((entry) => entry.names), ...standing.flatMap((one) => cellNames(one.label))]
+    // AI로 채우려면 내 정보가 있어야 한다.
+    const useAi = Boolean(apiKey) && saved.length > 0
+    // “Claude 앱처럼 채우기”로 채울 때는 Claude가 참고 파일을 직접 읽고 양식에 맞춰 쓰므로, 여기서 먼저 옮겨 적지 않는다.
+    const borrowed = useAi && smart ? [] : referenceEntries(await openReferences(), file.blocks, taken)
+    const plain = fillDoc(file.blocks, borrowed, mine.edits)
+    plain.filled = [...mine.filled, ...plain.filled]
     let edits = plain.edits
     let filled = [...standing, ...plain.filled]
     let added = plain.filled
-    let more = ''
-    if (apiKey) {
+    let more = referenceNotice(plain.filled, borrowed)
+    if (useAi) {
       setFilling({ edits, filled })
       latest.current = { edits, filled }
       const ready = plan ?? (await analyze(true))
@@ -398,7 +421,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
       edits = ai.edits
       filled = [...latest.current.filled, ...ai.filled]
       added = [...plain.filled, ...ai.filled]
-      more = moreOf(ready.missing)
+      more += moreOf(ready.missing)
     }
     setFilling({ edits, filled })
     const labels = [...new Set(added.map((one) => one.label))]
@@ -493,9 +516,40 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
         onAutofill={() => void autofill()}
       >
         <p className="mt-3 text-xs text-stone-500">
-          표에서 이름이 내 정보 항목과 같은 칸(성명, 연락처, E-mail 등)의 오른쪽이나 바로 아래 빈 칸에 채웁니다. 이미 글이 있는 칸은
-          건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
+          표에서 이름이 내 정보 항목과 같은 칸(성명, 연락처, E-mail 등)의 오른쪽이나 바로 아래 빈 칸에 채웁니다. 내 정보에 없는 항목은
+          전에 올린 지원서에서 가져옵니다. 이미 글이 있는 칸은 건드리지 않습니다. 채워지지 않은 칸은 눌러서 직접 적으세요.
         </p>
+        <div id="references" className="mt-4 border-t border-stone-200 pt-4">
+          <h3 className="text-sm font-semibold">전에 올린 지원서 참고</h3>
+          {(others ?? []).length === 0 ? (
+            <p className="mt-1 text-xs text-stone-500">
+              전에 작성한 지원서나 이력서(docx, hwpx, doc)를 양식 채우기에 먼저 올려 두면, 자동입력을 누를 때 그 파일의 표에서 이름이
+              같은 칸의 내용을 가져와 이 양식의 빈 칸에 채웁니다.
+            </p>
+          ) : (
+            <>
+              <p className="mt-1 text-xs text-stone-500">
+                자동입력을 누르면, 고른 파일의 표에서 이름이 같은 칸(주소, 지원동기 등)에 적혀 있던 내용을 가져와 이 양식의 빈 칸에
+                채웁니다. 내 정보에 있는 항목은 내 정보로 채웁니다. 이 일은 이 브라우저 안에서만 합니다. 아래의 “Claude 앱처럼 채우기”를 켜 두었으면 Claude가 이 파일들을 읽고 대신 채웁니다.
+              </p>
+              {(others ?? []).map((other) => (
+                <label key={other.id} className="mt-1 flex items-start gap-2 text-xs text-stone-700">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={!skipped.includes(other.id)}
+                    disabled={aiBusy}
+                    onChange={(event) => {
+                      setSkipped((now) => (event.target.checked ? now.filter((id) => id !== other.id) : [...now, other.id]))
+                      setPlan(null)
+                    }}
+                  />
+                  <span className="break-all">{other.name}</span>
+                </label>
+              ))}
+            </>
+          )}
+        </div>
         <div id="form-ai" className="mt-4 border-t border-stone-200 pt-4">
           <h3 className="text-sm font-semibold">AI로 채우기</h3>
           <p className="mt-1 text-xs text-stone-500">
@@ -519,35 +573,10 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
                 <span>Claude 앱처럼 채우기 (내 정보의 내용과 참고 파일을 Claude에게 보여 주기)</span>
               </label>
               <p className="mt-1 text-stone-500">
-                켜면 Claude가 내 정보의 내용과 아래에서 고른 파일을 직접 읽고, 칸마다 들어갈 글을 양식에 맞춰 직접 씁니다(이름을 한글·영문
+                켜면 Claude가 내 정보의 내용과 위의 “전에 올린 지원서 참고”에서 고른 파일을 직접 읽고, 칸마다 들어갈 글을 양식에 맞춰 직접 씁니다(이름을 한글·영문
                 칸에 나누기, 날짜 모양 맞추기, 학력·경력 줄 채우기, 여럿 가운데 고르기). 끄면 Claude는 항목 이름만 보고 자리만 고르며,
                 내 정보의 내용은 Claude로 가지 않습니다.
               </p>
-              {smart && (others ?? []).length > 0 && (
-                <div id="ai-references" className="mt-2">
-                  <p className="font-medium text-stone-800">참고할 파일 (전에 작성한 지원서, 이력서)</p>
-                  {(others ?? []).map((other) => (
-                    <label key={other.id} className="mt-1 flex items-start gap-2 text-stone-700">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        checked={!skipped.includes(other.id)}
-                        disabled={aiBusy}
-                        onChange={(event) => {
-                          setSkipped((now) => (event.target.checked ? now.filter((id) => id !== other.id) : [...now, other.id]))
-                          setPlan(null)
-                        }}
-                      />
-                      <span className="break-all">{other.name}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-              {smart && (others ?? []).length === 0 && (
-                <p className="mt-2 text-stone-500">
-                  전에 작성한 지원서나 이력서(docx, hwpx, doc)를 여기 양식 채우기에 먼저 올려 두면, Claude가 그 내용을 읽고 이 양식을 채웁니다.
-                </p>
-              )}
             </div>
           ) : null}
           {apiKey ? (
@@ -555,7 +584,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
               id="ai-fill"
               type="button"
               onClick={() => void analyze()}
-              disabled={blocked !== null || aiBusy}
+              disabled={aiBlocked !== null || aiBusy}
               className={`mt-3 w-full ${buttonClass.secondary}`}
             >
               {aiBusy ? 'AI가 양식을 읽는 중…' : plan === null ? '채울 칸 판별하기' : '채울 칸 다시 판별하기'}

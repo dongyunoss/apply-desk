@@ -58,7 +58,7 @@ export function allParas(blocks: DocBlock[]): DocPara[] {
 }
 
 /** 문서의 모든 표를 차례로 돌려준다. 표 안의 표도 든다. */
-function allTables(blocks: DocBlock[]): DocTable[] {
+export function allTables(blocks: DocBlock[]): DocTable[] {
   return blocks.flatMap((block) =>
     block.kind === 'para'
       ? []
@@ -66,10 +66,10 @@ function allTables(blocks: DocBlock[]): DocTable[] {
   )
 }
 
-const BLANK = /^[\s 　]*$/
+export const BLANK = /^[\s 　]*$/
 
 /** 칸에 든 글을 한 줄로 */
-const cellText = (cell: DocCell, edits: DocEdits) =>
+export const cellText = (cell: DocCell, edits: DocEdits) =>
   cell.blocks.map((block) => (block.kind === 'para' ? paraText(block, edits) : '\u0000')).join('\n')
 
 /**
@@ -88,7 +88,7 @@ export function cellNames(text: string): string[] {
 }
 
 /** 표 이름으로 보기에는 긴 글. 이보다 길면 설명으로 본다. */
-const MAX_NAME_LENGTH = 20
+export const MAX_NAME_LENGTH = 20
 
 export interface FillResult {
   /** 채운 뒤의 고친 내용. 앞서 고친 것도 그대로 들어 있다. */
