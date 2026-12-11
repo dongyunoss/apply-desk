@@ -455,7 +455,7 @@ function Editor({ record, profile }: { record: FormFileRecord; profile: ProfileI
   const changed = Object.keys(filling.edits).length
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:items-start">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-stone-200 bg-white p-4 lg:col-start-1">
         {/* 좁은 화면에서는 버튼이 아랫줄로 내려가게, 이름 칸에 기본 너비를 준다. */}
         <div className="min-w-0 flex-1 basis-64">
