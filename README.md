@@ -10,7 +10,7 @@
 
 ![apply-desk 시연](docs/media/demo.gif)
 
-영상: [docs/media/demo.mp4](docs/media/demo.mp4) (41초, 소리 없음, 가상의 인적사항). 배포된 실행 주소에서 찍었다. 영상 속 AI 응답은 미리 정해 둔 답이고, 실제로 쓸 때는 Claude API 키를 넣어야 채워진다.
+영상: [docs/media/demo.mp4](docs/media/demo.mp4) (50초, 소리 없음, 가상의 인적사항). 배포된 실행 주소에서 찍었다. 영상 속 AI 응답은 미리 정해 둔 답이고, 실제로 쓸 때는 Claude API 키를 넣어야 채워진다. 공고 찾기 장면은 실제 채용 사이트에서 모은 결과이며 기다리는 시간은 잘라 냈다.
 
 ## 쓰는 법
 
